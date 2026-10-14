@@ -11,6 +11,8 @@ Output: SQLite database with nodes (CVEs, techniques, services) and edges
 import json
 import sqlite3
 import sys
+import zipfile
+import io
 from pathlib import Path
 from typing import Optional
 
@@ -22,7 +24,7 @@ DB_PATH = DATA_DIR / "knowledge_graph.db"
 # MITRE ATT&CK STIX bundle (updated regularly)
 ATTACK_STIX_URL = "https://github.com/mitre-attack/attack-stix-data/raw/master/enterprise-attack/enterprise-attack.json"
 
-# NVD CVE feed (2.0 format) — recent CVEs
+# NVD CVE feed (2.0 format) — recent CVEs (small feed, refreshed daily)
 NVD_RECENT_URL = "https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-recent.json.zip"
 
 
@@ -124,6 +126,79 @@ def ingest_attack_stix(conn: sqlite3.Connection, stix_data: dict) -> int:
     return count
 
 
+def download_nvd_recent(url: str = NVD_RECENT_URL) -> Optional[dict]:
+    """Download the NVD 'recent' CVE feed (2.0 JSON in a zip)."""
+    print(f"[kb] downloading NVD recent CVE feed from {url}")
+    try:
+        resp = requests.get(url, timeout=180, stream=True)
+        resp.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            names = zf.namelist()
+            if not names:
+                print("[kb] empty zip from NVD")
+                return None
+            with zf.open(names[0]) as f:
+                data = json.load(f)
+        print(f"[kb] loaded NVD feed with {len(data.get('vulnerabilities', []))} CVE entries")
+        return data
+    except (requests.RequestException, zipfile.BadZipFile, json.JSONDecodeError) as e:
+        print(f"[kb] NVD download failed: {e}")
+        return None
+
+
+def ingest_nvd_recent(conn: sqlite3.Connection, nvd_data: dict) -> int:
+    """Ingest NVD 2.0 feed entries into cves + cve_affected tables."""
+    count = 0
+    for vuln in nvd_data.get("vulnerabilities", []):
+        cve = vuln.get("cve", {})
+        cve_id = cve.get("id", "")
+        if not cve_id:
+            continue
+
+        # Description (en)
+        desc = ""
+        for d in cve.get("descriptions", []):
+            if d.get("lang") == "en":
+                desc = d.get("value", "")
+                break
+
+        # CVSS v3 (prefer 3.1, fall back to 3.0)
+        metrics = cve.get("metrics", {})
+        cvss_score, cvss_severity = None, None
+        for key in ("cvssMetricV31", "cvssMetricV30"):
+            if metrics.get(key):
+                m = metrics[key][0].get("cvssData", {})
+                cvss_score = m.get("baseScore")
+                cvss_severity = m.get("baseSeverity")
+                break
+
+        published = cve.get("published", "")
+        modified = cve.get("lastModified", "")
+
+        conn.execute(
+            "INSERT OR REPLACE INTO cves (id, description, cvss_v3_score, cvss_v3_severity, published, modified) VALUES (?, ?, ?, ?, ?, ?)",
+            (cve_id, desc[:4000], cvss_score, cvss_severity, published, modified),
+        )
+
+        # Affected products from CPE configurations
+        configs = cve.get("configurations", [])
+        for cfg in configs:
+            for node in cfg.get("nodes", []):
+                for match in node.get("cpeMatch", []):
+                    criteria = match.get("criteria", "")  # cpe:2.3:a:vendor:product:version:...
+                    parts = criteria.split(":")
+                    if len(parts) >= 6:
+                        vendor, product, version = parts[3], parts[4], parts[5]
+                        conn.execute(
+                            "INSERT INTO cve_affected (cve_id, vendor, product, version) VALUES (?, ?, ?, ?)",
+                            (cve_id, vendor, product, version),
+                        )
+        count += 1
+    conn.commit()
+    print(f"[kb] ingested {count} CVEs with affected-product records")
+    return count
+
+
 def query_exploits_for_service(
     conn: sqlite3.Connection,
     product: str,
@@ -159,10 +234,18 @@ def main():
     if stix:
         ingest_attack_stix(conn, stix)
 
-    # TODO: NVD CVE feed ingestion (requires unzipping 2.0 format)
+    # Download and ingest NVD recent CVEs
+    nvd = download_nvd_recent()
+    if nvd:
+        ingest_nvd_recent(conn, nvd)
+
     # TODO: CVE-to-technique mapping (manual curation + heuristics)
 
-    print("[kb] done — ATT&CK techniques loaded. CVE ingestion pending.")
+    for tbl in ("cves", "cve_affected", "attack_techniques"):
+        n = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+        print(f"[kb] table {tbl}: {n} rows")
+
+    print("[kb] done — ATT&CK techniques and NVD CVEs loaded.")
     conn.close()
 
 

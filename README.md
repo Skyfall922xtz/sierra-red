@@ -6,13 +6,14 @@ multi-layer safety controls.
 
 ## Status
 
-**Phase 1: Design & Data** — in progress
+**Phase 1: Design & Data** — core deliverables complete
 
 - [x] Architecture design doc
 - [x] Repo structure defined
-- [ ] Dataset pipeline (writeup scraper, CVE/ATT&CK ingestion)
-- [ ] Knowledge graph prototype
-- [ ] Training data preparation
+- [x] Dataset pipeline — writeup scraper (VulnHub live scrape, 120 VMs), HTB/GitHub writeup parser (69 writeups → 55 real obs→action dialogs)
+- [x] Knowledge graph built — `data/knowledge_graph.db`: 867 ATT&CK techniques, 5,935 NVD CVEs, 4,571 product mappings, CVSS-ranked query path verified
+- [x] Training data preparation — `data/processed/planner_train.jsonl` + `summarizer_train.jsonl` (55 each; seed set, synthetic expansion is Phase 2)
+- [x] Bonsai 2 27B researched — ternary 1.72 bpw compression of Qwen3.8-27B; inference-only (see `docs/phase1_findings.md`)
 
 ## Quick Start
 

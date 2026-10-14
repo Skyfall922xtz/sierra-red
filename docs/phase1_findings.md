@@ -12,13 +12,22 @@
 
 ## Model Discrepancy: "Qwen 3.8 from Bonsai 2" → Actually 27B ternary Bonsai
 
-The user referenced a "Qwen 3.8 from Bonsai 2" as already downloaded. No 3.8B model
-was found anywhere on disk. The actual Bonsai model present is:
+Research (HF model card `prism-ml/Ternary-Bonsai-2-27B-gguf`): **Bonsai 2 27B is PrismML's
+end-to-end ternary compression of Qwen3.8-27B** — a true 1.72 bits-per-weight build
+(PTQ1_0 file, ~5.95 GB), 98.2% of FP16 intelligence retained (84.78 avg across 14
+thinking-mode benchmarks), designed to fit 8/12 GB cards. Key facts:
 
-- **Name:** Ternary-Bonsai-2-27B-PTQ1_0.gguf (Qwen3-family derivative, ternary PTQ)
-- **Path:** `C:/School/Projects/Granular Neuro-Symbolic Reasoning/.../models/Ternary-Bonsai-2-27B-PTQ1_0.gguf`
-- **Size:** ~5.9 GB weights + 629 MB vision proj
-- **Source project:** "Granular Neuro-Symbolic Reasoning for Adaptive Honeypots"
+- **Inference-only**: requires the PrismML llama.cpp fork (stock llama.cpp produces
+  gibberish on PTQ1_0). Runs via llama-server with `--spec-type draft-mtp` supported.
+- **Agentic behavior retained** deep in sub-4-bit (tool-calling benchmark 74.92).
+- **262K context** via hybrid attention (~75% linear).
+- The vision tower ships separately as a Q8_0 mmproj pack (present on disk).
+- **Cannot be fine-tuned as-is**: ternary GGUF weights have no trainable bf16
+  source, and no fp16 Qwen3.8-27B checkpoint is on disk.
+
+Artifacts on disk (from the honeypots project):
+- `Ternary-Bonsai-2-27B-PTQ1_0.gguf` (~5.9 GB)
+- `Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf` (~629 MB)
 
 ### Implications for Phase 2 (Fine-Tuning)
 

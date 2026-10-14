@@ -76,11 +76,12 @@ class WriteupScraper:
             resp = self._get(VULNHUB_SEARCH.format(page))
             if not resp:
                 break
-            # Parse HTML for VM links — basic regex extraction
+            # Parse HTML for VM links — /entry/<slug>,<id>/ format
             text = resp.get("text", "")
-            links = re.findall(r'href="(/entry/[\w-]+)"', text)
+            links = re.findall(r'href="(/entry/[^"#?]+)"', text)
             for link in set(links):
-                vms.append({"url": f"https://www.vulnhub.com{link}", "source": "vulnhub"})
+                link = link.strip("/")
+                vms.append({"url": f"https://www.vulnhub.com/{link}/", "source": "vulnhub"})
             print(f"[scraper] page {page}: found {len(links)} VM links")
         return vms
 
