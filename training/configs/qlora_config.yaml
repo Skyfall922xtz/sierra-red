@@ -1,11 +1,15 @@
-# QLoRA training config for Qwen 3.8 (Bonsai 2) on RTX 4060 Laptop (8GB VRAM)
-# Adjust batch size and sequence length based on available VRAM
+# Training config for Qwen 3.8 (Bonsai 2) on RTX 4060 Laptop (8GB VRAM)
+#
+# VRAM math: 3.8B params in bf16 = ~7.6GB weights. Frozen (LoRA) so no
+# optimizer states for the base model, but activations must fit in the
+# remaining ~0.4GB + overhead — hence seq_len 512, batch 1, grad checkpointing.
+# If training OOMs, flip load_in_4bit to true (QLoRA fallback, much more headroom).
 
 model:
   base_model_path: "TBD"  # path to Qwen 3.8 from Bonsai 2
-  max_seq_length: 2048
-  load_in_4bit: true
-  dtype: null  # auto-detect
+  max_seq_length: 512
+  load_in_4bit: false
+  dtype: "bfloat16"
 
 lora:
   r: 16
@@ -20,20 +24,20 @@ lora:
     - up_proj
     - down_proj
   bias: "none"
-  use_gradient_checkpointing: "unsloth"
+  use_gradient_checkpointing: true
 
 training:
-  per_device_train_batch_size: 2
-  gradient_accumulation_steps: 4
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
   warmup_steps: 5
   max_steps: 500  # adjust based on dataset size
-  learning_rate: 2.0e-4
+  learning_rate: 1.0e-4  # lower than 4-bit (less noisy weights)
   logging_steps: 1
-  optim: "adamw_8bit"
+  optim: "adamw_torch"  # adamw_8bit unnecessary at this scale, more stable
   weight_decay: 0.01
   lr_scheduler_type: "linear"
   seed: 42
-  output_dir: "./outputs/sierra_red_qlora"
+  output_dir: "./outputs/sierra_red_lora"
 
 data:
   dataset_path: "data/processed/planner_train.jsonl"
