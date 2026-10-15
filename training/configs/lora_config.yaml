@@ -1,0 +1,54 @@
+# LoRA fine-tuning of the distilled student for Sierra Red.
+#
+# Student base: mlabonne/Qwen3-8B-abliterated (bf16, LoRA-trainable)
+# Teacher:      Ternary-Bonsai-2-27B (inference-only, generates distillation
+#               trajectories — see docs/project_crafting.md)
+#
+# Training runs on a CLOUD GPU (AutoDL A100/4090), NOT the 8GB laptop.
+# bf16 8B = ~16GB weights + adapters + activations fits an A100-40G with
+# room (and a 4090-24G with these batch settings). No quantization needed.
+# After training: merge adapter -> export GGUF Q4_K_M -> deploy offline on 8GB.
+
+model:
+  base_model_path: "mlabonne/Qwen3-8B-abliterated"
+  max_seq_length: 2048
+  load_in_4bit: false
+  dtype: "bfloat16"
+
+lora:
+  r: 16
+  lora_alpha: 16
+  lora_dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+  bias: "none"
+  use_gradient_checkpointing: true
+
+training:
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 4
+  warmup_steps: 10
+  max_steps: 2000  # scale to final dataset size
+  learning_rate: 2.0e-4
+  logging_steps: 5
+  optim: "adamw_torch"
+  weight_decay: 0.01
+  lr_scheduler_type: "cosine"
+  seed: 42
+  output_dir: "./outputs/sierra_red_student"
+
+data:
+  # Distillation corpus (Bonsai teacher trajectories) + curated writeups
+  dataset_path: "data/processed/planner_train.jsonl"
+  # Merge planner + summarizer + distillation dialogues before training.
+
+export:
+  merge_and_quantize: true
+  gguf_quant: "Q4_K_M"
+  deploy_target: "local 8GB (llama.cpp / PrismML fork)"

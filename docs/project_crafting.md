@@ -80,7 +80,28 @@
 - Wk 8-9: ablation runs (5 arms), metrics, failure analysis
 - Wk 10: report/slides/demo
 
+## Decisions (locked)
+
+1. **Student model → Qwen3-8B, specifically `mlabonne/Qwen3-8B-abliterated` (HF bf16, LoRA-trainable).**
+   - Bonsai-27B remains the frozen **teacher** (inference-only; the SIRAJ-style claim requires a strong local teacher).
+   - Student = same Qwen3 text family as Bonsai's Qwen3.8-27B base (tokenizer/template alignment → cleaner text-level distillation).
+   - Qwen3-8B > Qwen2.5-7B per parameter at identical cloud cost; honeypots project already showed a 3B is degenerate in the planner role.
+   - Abliterated base = deliberately willing student; safety layer is the compensating control (framing documented in phase1_findings.md).
+   - Caveat (DuoNeural card): Qwen3 family retains resistance to social-engineering/manipulation content post-abliteration — irrelevant for tool-call generation; thinking-mode CoT dissociation is citable as a feature.
+   - Rejected alternative: `huihui_ai/qwen2.5-abliterate:7b-instruct` — that tag is the v1 (weakest) abliteration checkpoint; v2 is huihui-ai's recommended one and v3 regressed (MMLU Pro 39.14 vs 43.12 base). Also a generation older than Qwen3.
+   - Optional extra ablation arm if time permits: Qwen2.5-7B-abliterated as second local student (student-size effect).
+
+2. **Attack-graph engine → hand-rolled Datalog-in-Python (pyDatalog or minimal custom evaluator).** MulVAL rejected: Prolog dependency, weeks of friction, and the paper's claim is about grounding, not the engine. Arms stay under our control.
+
+3. **Frontier baseline → KEEP, capped at 10–15 XBOW runs (~$20–40).** Without it, "narrow the frontier gap by X%" has no denominator.
+
+## Final model stack
+
+| Role | Model | Where |
+|---|---|---|
+| Teacher | Ternary-Bonsai-2-27B (PTQ1_0, 5.95 GB) | local, PrismML llama-server |
+| Student | `mlabonne/Qwen3-8B-abliterated` bf16 → QLoRA (AutoDL) → merge → GGUF Q4_K_M | cloud train → 8 GB offline deploy |
+| Edge arm | `richardyoung/qwen2.5-3b-instruct-abliterated` (ollama) | local, ablation only |
+
 ## Open decisions
-1. Student model: Qwen3-8B (stronger) vs Qwen2.5-7B (more ecosystem for distill)?
-2. Attack-graph engine: MulVAL (Prolog, heavy) vs hand-rolled Datalog-in-Python (pyDatalog, light)?
-3. Frontier baseline arm: keep (needs API budget, ~$10-50 for partial XBOW) or drop?
+(none — all three resolved; revisit only if Qwen3-8B distillation underperforms, in which case fall back to Qwen2.5-7B-abliterated-v2 as student)
