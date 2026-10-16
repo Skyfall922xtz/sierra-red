@@ -44,6 +44,7 @@ ollama run sierra-student          # ollama (registered from scripts/Modelfile.s
 | Role | Model | Runtime | Status |
 |---|---|---|---|
 | Teacher | Ternary-Bonsai-2-27B (PTQ1_0, Qwen3.8-27B ternary) | PrismML llama.cpp fork | on disk (honeypots project) — inference only |
+| Teacher (pilot corpus) | GLM 5.3 Flash | cloud API | **partly authored the pilot distillation corpus** — `data/processed/distill_manual_100.jsonl` (100 validated examples: 60 planner + 32 summarizer + 8 adversarial) was generated with GLM 5.3 Flash acting as a second teacher alongside Bonsai; every example passed the same schema + tool-allowlist validator |
 | Student | Qwen3-8B-abliterated Q4_K_M (bartowski imatrix) | llama.cpp / ollama | **local, single copy** — ollama blob `sha256-361557e6…81ead` (5.0 GB; no project duplicate), 27.2 tok/s on the 8 GB card |
 | Student (train) | `mlabonne/Qwen3-8B-abliterated` bf16 | HF → cloud LoRA | to train on AutoDL |
 | Edge arm | qwen2.5-3b-instruct-abliterated | ollama | local, ablation only |
