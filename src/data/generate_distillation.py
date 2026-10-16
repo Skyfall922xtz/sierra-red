@@ -243,8 +243,8 @@ def build_summarizer_scenarios(rng: random.Random, count: int) -> list:
 # Teacher call + validation
 # ---------------------------------------------------------------------------
 def call_teacher(endpoint: str, model: str, system: str, user: str,
-                 temperature: float, timeout: int = 180, api_key: str | None = None,
-                 max_tokens: int | None = None) -> str:
+                 temperature: float, timeout: int = 600, api_key: str | None = None,
+                 max_tokens: int | None = None, enable_thinking: bool = False) -> str:
     payload = {
         "model": model,
         "messages": [{"role": "system", "content": system},
@@ -254,6 +254,11 @@ def call_teacher(endpoint: str, model: str, system: str, user: str,
     }
     if max_tokens:
         payload["max_tokens"] = max_tokens
+    # Bonsai (Qwen3.8-family) reasons before answering and the trace consumes the
+    # entire output budget — it can hang for many minutes per call. Disable it for
+    # structured JSON generation; the teacher still produces sound plans.
+    if not enable_thinking:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -326,6 +331,8 @@ def main() -> int:
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--max-tokens", type=int, default=1200,
                     help="output budget per call (the teacher reasons before answering)")
+    ap.add_argument("--think", action="store_true",
+                    help="let the teacher emit its reasoning trace (default: off — it is very slow and eats the budget)")
     ap.add_argument("--max-retries", type=int, default=3)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--dry-run", action="store_true", help="print prompts, do not call the teacher")
@@ -360,7 +367,8 @@ def main() -> int:
                 try:
                     raw = call_teacher(args.endpoint, args.model, system, sc.prompt,
                                        args.temperature, api_key=args.api_key,
-                                       max_tokens=args.max_tokens)
+                                       max_tokens=args.max_tokens,
+                                       enable_thinking=args.think)
                 except requests.RequestException as e:
                     print(f"  [warn] teacher call failed ({e}); retry {attempt+1}", file=sys.stderr)
                     time.sleep(2)
