@@ -34,8 +34,9 @@ python src/data/prepare_training_data.py
 # Train the student (runs on a CLOUD GPU — see docs/project_crafting.md)
 python training/train.py --config training/configs/lora_config.yaml
 
-# Serve a local model
-bash scripts/run_student.sh        # student (Qwen3-8B-abliterated), port 8090
+# Serve the local student model (two equivalent routes)
+bash scripts/run_student.sh        # llama.cpp server, port 8090
+ollama run sierra-student          # ollama (registered from scripts/Modelfile.student)
 ```
 
 ## Models
@@ -43,7 +44,7 @@ bash scripts/run_student.sh        # student (Qwen3-8B-abliterated), port 8090
 | Role | Model | Runtime | Status |
 |---|---|---|---|
 | Teacher | Ternary-Bonsai-2-27B (PTQ1_0, Qwen3.8-27B ternary) | PrismML llama.cpp fork | on disk (honeypots project) — inference only |
-| Student | Qwen3-8B-abliterated Q4_K_M (bartowski imatrix) | llama.cpp | **local** — `data/models/Qwen3-8B-abliterated-Q4_K_M.gguf`, verified sha256, 27.2 tok/s on the 8 GB card |
+| Student | Qwen3-8B-abliterated Q4_K_M (bartowski imatrix) | llama.cpp / ollama | **local** — `sierra-student` in ollama + `data/models/Qwen3-8B-abliterated-Q4_K_M.gguf`, sha256-verified, 27.2 tok/s on the 8 GB card |
 | Student (train) | `mlabonne/Qwen3-8B-abliterated` bf16 | HF → cloud LoRA | to train on AutoDL |
 | Edge arm | qwen2.5-3b-instruct-abliterated | ollama | local, ablation only |
 

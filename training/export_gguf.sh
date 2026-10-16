@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Merge the LoRA adapter into the bf16 base and export a Q4_K_M GGUF.
+#
+# Runs on the CLOUD GPU box after training/train.py (or on any machine with the
+# merged weights + llama.cpp). Produces the artifact deployed offline on the 8GB laptop.
+#
+# Usage:  bash training/export_gguf.sh <adapter_dir> <merged_out_dir> [quant]
+set -euo pipefail
+
+ADAPTER_DIR="${1:?adapter dir required, e.g. ./outputs/sierra_red_student}"
+MERGED_DIR="${2:?merged output dir required, e.g. ./outputs/sierra_red_merged}"
+QUANT="${3:-Q4_K_M}"
+
+echo "[export] merging LoRA adapter: $ADAPTER_DIR -> $MERGED_DIR"
+python - "$ADAPTER_DIR" "$MERGED_DIR" <<'PY'
+import sys
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+adapter_dir, merged_dir = sys.argv[1], sys.argv[2]
+base = AutoModelForCausalLM.from_pretrained(adapter_dir)
+tok = AutoTokenizer.from_pretrained(adapter_dir)
+merged = PeftModel.from_pretrained(base, adapter_dir).merge_and_unload()
+merged.save_pretrained(merged_dir)
+tok.save_pretrained(merged_dir)
+print(f"[export] merged model written to {merged_dir}")
+PY
+
+echo "[export] converting to GGUF ($QUANT)"
+# Requires llama.cpp `convert_hf_to_gguf.py` + `llama-quantize` on PATH.
+python "$(dirname "$0")/../../llama.cpp/convert_hf_to_gguf.py" "$MERGED_DIR" \
+  --outfile "$MERGED_DIR/model-f16.gguf" --outtype f16
+llama-quantize "$MERGED_DIR/model-f16.gguf" "$MERGED_DIR/model-${QUANT}.gguf" "$QUANT"
+
+echo "[export] done: $MERGED_DIR/model-${QUANT}.gguf"
+echo "[export] deploy: copy to data/models/ on the laptop and run scripts/run_student.sh"

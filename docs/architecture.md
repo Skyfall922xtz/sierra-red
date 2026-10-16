@@ -40,7 +40,7 @@ with structured JSON output validation and an adversarial safety layer.
 ### 1. Planner (LLM)
 - **Input:** Current session state (scan results, memory of past actions, KB query results)
 - **Output:** Structured JSON plan: `{tool, params, rationale, expected_outcome}`
-- **Model:** Qwen 3.8 (Bonsai 2) — fine-tuned with LoRA/QLoRA
+- **Model:** Teacher = Ternary-Bonsai-2-27B (inference-only); Student = `mlabonne/Qwen3-8B-abliterated`, LoRA on cloud
 - **Prompt strategy:** Few-shot with JSON schema enforcement, chain-of-thought rationale
 
 ### 2. Summarizer (LLM)

@@ -47,24 +47,24 @@ Artifacts on disk (from the honeypots project):
    - Judge for action quality / adversarial detection
    - Evaluation baseline vs. our fine-tuned small model
 
-2. **For the actual fine-tuning target**, obtain a HuggingFace bf16 checkpoint of
-   Qwen2.5-3B-Instruct (download via hfdick or HF CLI). This is what the training
-   config is sized for. It is small enough to train and still benefits from domain
-   fine-tuning on the curated dataset.
+2. **For the trainable target** use a HuggingFace bf16 checkpoint. **RESOLVED**
+   (see `docs/project_crafting.md`): the student is `mlabonne/Qwen3-8B-abliterated`
+   (bf16), LoRA-trained on a cloud GPU. Config: `training/configs/lora_config.yaml`.
 
-3. The `qlora_config.yaml` `base_model_path` has been updated to point at the
-   found GGUF (as the inference backbone) with a clear note that a HF bf16
-   checkpoint is needed for the training run itself.
+3. **RESOLVED:** the training config (`training/configs/lora_config.yaml`) now
+   points at the HF student checkpoint; the Bonsai GGUF is the teacher (inference
+   only), not a training target.
 
 ## Data Pipeline Status
 
 See `data/` directory for artifacts:
-- `data/raw/` — scraped writeups (JSONL), CVE/ATT&CK raw feeds
+- `data/raw/` — VulnHub VM catalogue (120), parsed writeup dialogs (55), cloned writeup repos
 - `data/processed/` — training dialogs (planner_train.jsonl, summarizer_train.jsonl)
-- `data/knowledge_graph.db` — SQLite graph (CVSS-ranked CVEs + ATT&CK techniques)
+- `data/knowledge_graph.db` — SQLite graph (5,935 CVEs + 867 ATT&CK techniques)
+- `data/models/` — `Qwen3-8B-abliterated-Q4_K_M.gguf` (sha256-verified, local student)
 
-## Open Questions (for user)
+## Resolved (was Open Questions)
 
-1. Proceed with Qwen2.5-3B-Instruct (HF, bf16) as the finetune target?
-2. Keep the 27B Ternary-Bonsai as the inference backbone for data-gen + evaluation?
-3. Install missing pentest tools (gobuster/hydra/etc.) for Phase 3, or containerize them?
+1. **Student model:** `mlabonne/Qwen3-8B-abliterated` bf16 (not Qwen2.5-3B) — locked.
+2. **Teacher:** 27B Ternary-Bonsai kept as the inference-only distillation teacher.
+3. **Pentest tools:** gobuster/hydra/msf still to be added in Phase 3 (containerized).
