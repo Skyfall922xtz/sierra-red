@@ -14,27 +14,45 @@ multi-layer safety controls.
 - [x] Knowledge graph built — `data/knowledge_graph.db`: 867 ATT&CK techniques, 5,935 NVD CVEs, 4,571 product mappings, CVSS-ranked query path verified
 - [x] Training data preparation — `data/processed/planner_train.jsonl` + `summarizer_train.jsonl` (55 each; seed set, synthetic expansion is Phase 2)
 - [x] Bonsai 2 27B researched — ternary 1.72 bpw compression of Qwen3.8-27B; inference-only (see `docs/phase1_findings.md`)
+- [x] Project re-crafted for 2026 landscape + SOP (see `docs/project_crafting.md`) — distillation + attack-graph grounding, no capability fine-tuning race
+- [x] Student model staged locally — `Qwen3-8B-abliterated` Q4_K_M downloaded, sha256-verified, loads and generates on the 8 GB card
 
 ## Quick Start
 
 ```bash
-# Install dependencies (TODO: requirements.txt pending)
 pip install -r requirements.txt
 
-# Scrape writeups (TODO)
-python src/data/scrape_writeups.py
-
-# Build knowledge graph (TODO)
+# Build knowledge graph (creates data/knowledge_graph.db)
 python src/knowledge_graph/build_graph.py
 
-# Train model (TODO)
-python training/train.py --config training/configs/qlora_config.yaml
+# Scrape VulnHub VM catalogue
+python src/data/scrape_writeups.py
+
+# Prepare training dialogs
+python src/data/prepare_training_data.py
+
+# Train the student (runs on a CLOUD GPU — see docs/project_crafting.md)
+python training/train.py --config training/configs/lora_config.yaml
+
+# Serve a local model
+bash scripts/run_student.sh        # student (Qwen3-8B-abliterated), port 8090
 ```
+
+## Models
+
+| Role | Model | Runtime | Status |
+|---|---|---|---|
+| Teacher | Ternary-Bonsai-2-27B (PTQ1_0, Qwen3.8-27B ternary) | PrismML llama.cpp fork | on disk (honeypots project) — inference only |
+| Student | Qwen3-8B-abliterated Q4_K_M (bartowski imatrix) | llama.cpp | **local** — `data/models/Qwen3-8B-abliterated-Q4_K_M.gguf`, verified sha256, 27.2 tok/s on the 8 GB card |
+| Student (train) | `mlabonne/Qwen3-8B-abliterated` bf16 | HF → cloud LoRA | to train on AutoDL |
+| Edge arm | qwen2.5-3b-instruct-abliterated | ollama | local, ablation only |
+
+Note: the student is a **thinking** model — it emits a reasoning trace before answering (handle or suppress with `/no_think` in the agent loop).
 
 ## Hardware
 
-- **GPU:** RTX 4060 Laptop (8GB VRAM) — QLoRA with 4-bit quantization required
-- **Base model:** Qwen 3.8 (Bonsai 2) — path TBD
+- **Local GPU:** RTX 4060 Laptop (8 GB VRAM) — runs the 27B ternary teacher *or* the 8B Q4_K_M student, one at a time
+- **Training:** cloud GPU (AutoDL A100/4090) — bf16 LoRA of the 8B student, no quantization needed
 
 ## Safety
 
