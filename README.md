@@ -43,7 +43,7 @@ ollama run sierra-student          # ollama (registered from scripts/Modelfile.s
 
 | Role | Model | Runtime | Status |
 |---|---|---|---|
-| Teacher | GLM 5.3 Flash | cloud API | distillation teacher — authored the full SFT corpus `data/processed/distill_corpus.jsonl` (1,000 validated examples: 650 planner incl. multi-step chains, 350 summarizer incl. adversarial honeypot cases); every example passed the schema + tool-allowlist validator |
+| Teacher | GLM 5.3 Flash | cloud API | distillation teacher — authored the full SFT corpus `data/processed/distill_corpus.jsonl` (2,000 validated examples: 1,200 planner incl. multi-step chains, 800 summarizer incl. 178 adversarial honeypot cases); every example passed the schema + tool-allowlist validator |
 | Student | Qwen3-8B-abliterated Q4_K_M (bartowski imatrix) | llama.cpp / ollama | **local, single copy** — ollama blob `sha256-361557e6…81ead` (5.0 GB; no project duplicate), 27.2 tok/s on the 8 GB card |
 | Student (train) | `mlabonne/Qwen3-8B-abliterated` bf16 | HF → cloud LoRA | to train on AutoDL |
 | Edge arm | qwen2.5-3b-instruct-abliterated | ollama | local, ablation only |
