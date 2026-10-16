@@ -61,7 +61,7 @@ See `data/` directory for artifacts:
 - `data/raw/` — VulnHub VM catalogue (120), parsed writeup dialogs (55), cloned writeup repos
 - `data/processed/` — training dialogs (planner_train.jsonl, summarizer_train.jsonl)
 - `data/knowledge_graph.db` — SQLite graph (5,935 CVEs + 867 ATT&CK techniques)
-- `data/models/` — `Qwen3-8B-abliterated-Q4_K_M.gguf` (sha256-verified, local student)
+- `data/models/` — intentionally absent: the student GGUF lives once, in ollama's blob store (no duplicate copies; storage is tight)
 
 ## Resolved (was Open Questions)
 

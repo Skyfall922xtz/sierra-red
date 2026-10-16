@@ -1,25 +1,38 @@
 #!/usr/bin/env bash
-# Sierra Red — local student model server (pre-distillation baseline / post-distillation deploy).
+# Sierra Red — local student model server.
 #
-# Loads the abliterated Qwen3-8B Q4_K_M student base via llama-server
-# (PrismML fork — a llama.cpp superset; standard GGUFs load fine).
+# Serves the abliterated Qwen3-8B Q4_K_M BASE student (pre-distillation) via
+# llama-server. The model lives ONCE, in ollama's blob store — this script
+# resolves that blob instead of keeping a duplicate copy (storage is tight).
+#
+# Prefer `ollama run sierra-student` for everyday use; this is the llama.cpp
+# route, used later for the exported distilled student.
 #
 # Usage:  bash scripts/run_student.sh [port]
-# Stop:   Ctrl-C, or kill the PID shown.
+# Env:    SIERRA_MODEL=/path/to/model.gguf   (override)
 #
-# NOTE: only one of {bonsai, student} can occupy the 8GB card at a time.
+# NOTE: only one of {bonsai teacher, student} fits the 8GB card at a time.
 
 set -euo pipefail
 
 PORT="${1:-8090}"
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL="$REPO_ROOT/data/models/Qwen3-8B-abliterated-Q4_K_M.gguf"
+
+# Content-addressed ollama blob for mlabonne/Qwen3-8B-abliterated Q4_K_M
+# (sha256 verified against the HF repo at download time).
+STUDENT_SHA="361557e69ad101ee22b1baf427283b7ddcf81bc7532b8cee8ac2c6b4d1b81ead"
+OLLAMA_BLOB="$HOME/.ollama/models/blobs/sha256-${STUDENT_SHA}"
 
 # PrismML llama.cpp fork (ships with the honeypots project; superset of llama.cpp)
 LLAMA_SERVER="/c/School/Projects/Granular Neuro-Symbolic Reasoning for Adaptive Honeypots/bin/llama-server.exe"
 
-if [[ ! -f "$MODEL" ]]; then
-  echo "model not found: $MODEL" >&2
+# Resolve model: env override > ollama blob
+if [[ -n "${SIERRA_MODEL:-}" ]]; then
+  MODEL="$SIERRA_MODEL"
+elif [[ -f "$OLLAMA_BLOB" ]]; then
+  MODEL="$OLLAMA_BLOB"
+else
+  echo "model not found. Set SIERRA_MODEL, or ensure the ollama blob exists:" >&2
+  echo "  $OLLAMA_BLOB" >&2
   exit 1
 fi
 if [[ ! -f "$LLAMA_SERVER" ]]; then
@@ -27,14 +40,17 @@ if [[ ! -f "$LLAMA_SERVER" ]]; then
   exit 1
 fi
 
-echo "[sierra] student model: $MODEL"
+# Native Windows tools need Windows-style paths (MSYS /c/... is not translated).
+MODEL_WIN="$(cygpath -m "$MODEL")"
+
+echo "[sierra] student model: $MODEL_WIN"
 echo "[sierra] serving on http://localhost:$PORT  (chat: /v1/chat/completions)"
 exec "$LLAMA_SERVER" \
-  -m "$MODEL" \
+  -m "$MODEL_WIN" \
   --port "$PORT" \
   -ngl 99 \
-  -fa on \
+  --flash-attn on \
   -c 8192 \
-  -np 1 \
+  -ctk q8_0 -ctv q8_0 \
   --jinja \
   --name sierra-student
