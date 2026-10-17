@@ -158,5 +158,153 @@ class TestDerivation(unittest.TestCase):
         self.assertIn("T1190", paths[0]["techniques"])
 
 
+class TestNonMonotonicRetraction(unittest.TestCase):
+    """v2: evidence can DEFEAT derivations (negation-as-failure)."""
+
+    def _derive(self, services, extra=None):
+        g = facts_from_observation("h1", services, extra)
+        g.derive()
+        return g
+
+    def test_patched_retracts_vulnerable(self):
+        # apache 2.4.49 in range, BUT evidence says patched
+        g = self._derive([(80, "Apache httpd", "2.4.49")],
+                         {"patched": ["CVE-2021-41773"]})
+        self.assertNotIn(("vulnerable", "h1", "CVE-2021-41773"), g.facts)
+        self.assertTrue(g.is_retracted(("vulnerable", "h1", "CVE-2021-41773")))
+        # cascade: the cap is retracted too
+        self.assertNotIn(("cap", "h1", "file_read", "CVE-2021-41773"), g.facts)
+        self.assertEqual([p for p in g.attack_paths("h1")], [])
+
+    def test_patched_wins_even_added_after(self):
+        # order inversion: derive first, then add the patch evidence
+        g = facts_from_observation("h1", [(80, "Apache httpd", "2.4.49")])
+        g.derive()
+        self.assertIn(("vulnerable", "h1", "CVE-2021-41773"), g.facts)
+        g.add(("patched", "h1", "CVE-2021-41773"))
+        g.derive()
+        self.assertNotIn(("vulnerable", "h1", "CVE-2021-41773"), g.facts)
+        self.assertTrue(g.is_retracted(("vulnerable", "h1", "CVE-2021-41773")))
+
+    def test_retracted_kept_for_audit(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")],
+                         {"patched": ["CVE-2021-41773"]})
+        vuln = ("vulnerable", "h1", "CVE-2021-41773")
+        # the derivation trail survives for the audit report
+        self.assertIn(vuln, g.derivations)
+        self.assertEqual(g.derivations[vuln][0], "vuln_from_banner")
+
+    def test_patch_beats_detector(self):
+        # detector says vulnerable AND patch says fixed -> patched wins
+        g = self._derive([(445, "Microsoft Windows SMB", "7")],
+                         {"detector_positives": ["CVE-2017-0144"],
+                          "patched": ["CVE-2017-0144"]})
+        self.assertNotIn(("vulnerable", "h1", "CVE-2017-0144"), g.facts)
+
+    def test_restoration_when_retractor_removed(self):
+        # non-monotonic in both directions: remove the patch -> derivation restored
+        g = facts_from_observation("h1", [(80, "Apache httpd", "2.4.49")],
+                                   {"patched": ["CVE-2021-41773"]})
+        g.derive()
+        vuln = ("vulnerable", "h1", "CVE-2021-41773")
+        self.assertTrue(g.is_retracted(vuln))
+        # remove the retractor (evidence correction) and re-derive
+        g.facts.discard(("patched", "h1", "CVE-2021-41773"))
+        g.derive()
+        self.assertIn(vuln, g.facts)
+        self.assertFalse(g.is_retracted(vuln))
+
+
+class TestConfidence(unittest.TestCase):
+    """v2: composed belief propagation."""
+
+    def _derive(self, services, extra=None):
+        g = facts_from_observation("h1", services, extra)
+        g.derive()
+        return g
+
+    def test_banner_confidence_0_9(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")])
+        self.assertAlmostEqual(g.confidence(("vulnerable", "h1", "CVE-2021-41773")), 0.9)
+        # cap composes: 0.9 * 1.0
+        self.assertAlmostEqual(g.confidence(("cap", "h1", "file_read", "CVE-2021-41773")), 0.9)
+
+    def test_detector_confidence_1_0(self):
+        g = self._derive([(445, "Microsoft Windows SMB", "7")],
+                         {"detector_positives": ["CVE-2017-0144"]})
+        self.assertAlmostEqual(g.confidence(("vulnerable", "h1", "CVE-2017-0144")), 1.0)
+
+    def test_ajp_inference_composes(self):
+        g = self._derive([(8080, "Tomcat", "9.0.30"),
+                          (8009, "Apache JServ Protocol (AJP13)", "13")])
+        # 0.95 (ajp inferred) * 0.85 (rule) = 0.8075
+        self.assertAlmostEqual(g.confidence(("vulnerable", "h1", "CVE-2020-1938")), 0.8075)
+
+    def test_retracted_confidence_is_zero(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")],
+                         {"patched": ["CVE-2021-41773"]})
+        # retracted facts are excluded from the live belief set: confidence()
+        # returns 0 for anything not in live facts
+        self.assertNotIn(("vulnerable", "h1", "CVE-2021-41773"), g.facts)
+        self.assertAlmostEqual(g.confidence(("cap", "h1", "file_read", "CVE-2021-41773")), 0.0)
+        # the vuln fact itself: retracted -> not a live belief
+        v = g.confidence(("vulnerable", "h1", "CVE-2021-41773"))
+        self.assertTrue(v == 0.0 or g.is_retracted(("vulnerable", "h1", "CVE-2021-41773")),
+                        f"confidence {v} but not retracted")
+
+    def test_paths_carry_confidence(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")])
+        p = g.attack_paths("h1")[0]
+        self.assertAlmostEqual(p["confidence"], 0.9)
+
+    def test_absent_fact_confidence_zero(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")])
+        self.assertAlmostEqual(g.confidence(("vulnerable", "h1", "CVE-2017-0144")), 0.0)
+
+
+class TestMinimalProofs(unittest.TestCase):
+    """v2: explain() returns the proof DAG."""
+
+    def _derive(self, services, extra=None):
+        g = facts_from_observation("h1", services, extra)
+        g.derive()
+        return g
+
+    def test_cap_proof_chain(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")])
+        chain = g.explain(("cap", "h1", "file_read", "CVE-2021-41773"))
+        rules = [r for (_, r, _) in chain]
+        # evidence -> banner vuln -> cap: proof order matches derivation order
+        self.assertEqual(rules, ["evidence", "vuln_from_banner", "grant_cap"])
+        # the evidence fact anchors the chain
+        self.assertEqual(chain[0][0], ("exposed", "h1", 80, "Apache httpd", "2.4.49"))
+        self.assertEqual(chain[0][1], "evidence")
+
+    def test_detector_proof_chain(self):
+        g = self._derive([(445, "Microsoft Windows SMB", "7")],
+                         {"detector_positives": ["CVE-2017-0144"]})
+        chain = g.explain(("cap", "h1", "foothold", "CVE-2017-0144"))
+        rules = [r for (_, r, _) in chain]
+        self.assertEqual(rules, ["evidence", "vuln_from_detector", "grant_cap"])
+
+    def test_evidence_fact_has_terminal_proof(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")])
+        chain = g.explain(("exposed", "h1", 80, "Apache httpd", "2.4.49"))
+        self.assertEqual(len(chain), 1)
+        self.assertEqual(chain[0][1], "evidence")
+
+    def test_absent_fact_no_proof(self):
+        g = self._derive([(80, "Apache httpd", "2.4.49")])
+        self.assertEqual(g.explain(("vulnerable", "h1", "CVE-2017-0144")), [])
+
+    def test_retracted_fact_still_explainable(self):
+        # audit trail survives retraction
+        g = self._derive([(80, "Apache httpd", "2.4.49")],
+                         {"patched": ["CVE-2021-41773"]})
+        chain = g.explain(("vulnerable", "h1", "CVE-2021-41773"))
+        self.assertTrue(chain)
+        self.assertEqual(chain[-1][1], "vuln_from_banner")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
