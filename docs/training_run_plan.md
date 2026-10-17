@@ -50,7 +50,7 @@ against burning a paid GPU-hour on a silent config/tokenization bug.
 python training/train.py --config training/configs/lora_config.yaml
 ```
 
-- `max_steps: 3000` ≈ 3,285 rows × 2.5 epochs at (bs 2 × grad-accum 4) ≈ 1,200 steps/epoch.
+- `max_steps: 1020` = 3,255 rows at (bs 2 × grad-accum 4 = 8 effective) ≈ 407 steps/epoch × 2.5 epochs.
 - Epochs decision: 2.5 recommended for 3,285 rows (more epochs risks memorizing
   the sampler templates in the 3,000-row arm). If loss is still falling at
   step 3000, resume with +1000 steps — cheap.
