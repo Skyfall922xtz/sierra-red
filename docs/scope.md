@@ -1,126 +1,192 @@
-# Project #3: Advanced SLM-Based Autonomous Red Team Agent
+# Project #3: Advanced SLM-Based Autonomous Red Team Agent — Current Scope
 
-This project will build and evaluate a local AI pentesting agent **far beyond scripted scans**. Recent work (e.g. PentestGPT and HackSynth) shows that multi-stage LLM-driven agents can autonomously scan, analyze, and exploit systems. We will push this further by designing novel agentic features, richer datasets, and rigorous safety/sandboxing. The goal is a **research-grade, reusable agent** that surprises reviewers by combining cutting-edge techniques and practical impact.
-
-## 1. Related Work & Context
-
-- **PentestGPT (USENIX ’24)** – GreyDGL et al. built a Docker‐based agent with an **observe-reason-act loop**. It used 104 embedded security tools and achieved an 86.5% success rate on the 104‐challenge XBOW benchmark. Key ideas: session persistence, containerized toolset, reasoning pipeline.  
-- **HackSynth (arXiv ’24)** – Muzsai et al. introduced a *dual-module* agent (Planner + Summarizer) and **new benchmarks** (200 CTF challenges from PicoCTF/OverTheWire). They showed large models (GPT-4o) excelled, highlighting the need to tune parameters and include **safety checks** in an automated agent.  
-- **Let It Hack (ALA ’26)** – Lewis & Kanta demonstrated an **LLM-agentic framework** (LangGraph) for full-stage pentesting using local Qwen models. They autonomously scanned, identified, and exploited vulns on standard testbeds, confirming that **on-premise LLM agents can move beyond advisory roles**.  
-- **Industry Trends** – Analyses forecast near-universal adoption: e.g. a 2026 Aikido report found 97% of organizations would consider AI pentesting, with 90% expecting AI eventually to “take over” pentests. Modern AI-pentest frameworks use *modular agents* (Discovery, CVE scanning, SQL Injection, etc.) working together with continuous context and safe-mode controls. These emphasize contextual reasoning, toolchain safety, CI/CD integration, and feedback loops.  
-
-These works show LLM agents are **feasible and promising** for red-team tasks, but each has limitations (e.g. container overhead, limited model support, benchmark scope). Our project aims to incorporate their strengths while adding novel research contributions.
-
-## 2. Novel Research Axes
-
-To stand out, we’ll extend beyond the basics:
-
-- **Two-Phase Agent Architecture:** Inspired by HackSynth, implement **separate planning and summarizing modules**. The *Planner* LLM generates tool-action plans, while the *Summarizer* LLM ingests results and refines context. This modular pipeline encourages reliability and aligns with how experts think.  
-- **Knowledge-Grounded Reasoning:** Integrate a **vulnerability knowledge graph** (e.g. CVE+ATT&CK) to filter or prioritize LLM suggestions. For example, when scanning finds a service, the agent consults a graph of known CVEs or exploit chains to **score likely targets**. This blends symbolic knowledge with LLM flexibility (akin to neuro-symbolic reasoning).  
-- **Reinforcement Learning (Optional Stretch):** If time permits, use **RL or bandit learning** on top of supervised fine-tuning. After initial fine-tuning, let the agent iteratively play simulated red-team games, rewarding successful exploit chains and penalizing repeated failures. Even a few episodes could teach the agent to prefer actions that historically yield breakthroughs.  
-- **Adversarial Safety & Detection:** Implement a safety layer: the agent should detect “bait” or “honeypot” signals. For example, if an environment tries to mislead or poison the agent (unexpected banner, fake vulnerability), the agent must flag this or adapt strategy. This makes it robust and ethically testable.  
-- **Robust Output Format:** Enforce **structured JSON outputs** (action plans with rationale). We can employ JSON schema validation or small LLM sanity checks so the agent only emits allowed commands. This prevents hallucinations from leading to dangerous commands.  
-- **Multi-Target Scenarios:** Rather than a single VM, test on **network topologies** with multiple hosts (e.g. web server + internal DB). The agent must plan multi-stage attacks (e.g. initial web exploit → pivot to internal network). This is closer to real engagements and challenges the agent to sequence tools and maintain state.  
-
-These additions go beyond basic scanning. They make the project **harder and more realistic**: mixing symbolic knowledge, complex coordination, and safety considerations.
-
-## 3. Data & Benchmarks
-
-We will build on and extend existing resources:
-
-- **Capture-the-Flag Benchmarks:** Incorporate open CTF challenges for structured evaluation. We will use (and possibly expand) benchmarks like XBOW (PentestGPT’s 104 tasks) and the PicoCTF/OverTheWire challenges from HackSynth. These provide *ground truth* for success and allow comparing against known baselines.  
-- **Pentest Write-Ups:** Scrape real-world HackTheBox and VulnHub writeups to create supervised training sequences. Each example will consist of a sequence of observations (e.g. “ports found, OS info”) and the next chosen action with rationale. Formatting as JSONL dialogs (system/assistant) helps fine-tune the SLM on practical scenarios.  
-- **Vulnerability Knowledge Base:** Populate a local graph database with CVEs, exploits, and ATT&CK mappings. Data sources include the MITRE CVE database, Exploit-DB, and possibly the SecKnowledge 2.0 corpus. This lets the agent query factual vulnerability info during reasoning.  
-- **Synthetic Data Augmentation:** Use an LLM or script to generate additional scenarios. For example, simulate Nmap outputs on random ports and ask a strong LLM what to try next. Filter these with human review or verifying with an actual tool. This increases diversity without manual labor.  
-
-The result will be a sizeable dataset (order 10–100K examples) for supervised fine-tuning. As evidence of viability, recent work showed fine-tuning even a 350M-code LLM on just 500 examples can yield ~99% accuracy on specific security tasks. With richer data, our 7B–20B model should learn meaningful red-team reasoning patterns.
-
-## 4. Agent Architecture & Tech Stack
-
-- **Base LLM:** A moderately sized on-prem model (Qwen-2.5-7B Instruct or Llama 3.2-3B). These have shown strong reasoning and JSON compliance, yet can run on a 24GB GPU after quantization. We will fine-tune it (LoRA/QLoRA) using *Unsloth* or *FinetuneFX* for efficiency.  
-- **Planner & Summarizer Modules:** During inference, maintain two LLM roles. The **Planner** takes the current *state context* (scan results, memory of actions) and outputs the next tool usage plan (as JSON with tool name and params). The **Summarizer** then consumes the tool outputs (raw text from Nmap/Metasploit/etc.) plus prior context and updates the memory (to pass back to Planner). This two-module setup mimics HackSynth’s structure.  
-- **Toolchain & Execution:** Use established pentest tools via Python subprocess: Nmap for port/OS scanning, Gobuster/FFUF for web content discovery, **Hydra** for brute-forcing, **Metasploit RPC API** for vulnerability exploits. Optionally include **Masscan**, **Wappalyzer**, or **Nuclei** for broader scanning. Use Docker or local VMs (Kali images) to run these safely. Each tool call returns structured output to feed to the LLM.  
-- **Framework:** Leverage an agent framework (e.g. **LangChain** or **AutoGen**) for orchestration, but with custom prompts. Alternatively, implement a simple state machine coordinating LLM calls and tool execution. We will embed the context (session history) in a summarization-friendly format.  
-- **Memory & Persistence:** Sessions will be saved so the agent can pause/resume tests (like PentestGPT’s persistence). We will log every action and result. A vector DB or in-memory cache can index past observations for retrieval if needed.  
-- **Safety Layer:** Introduce a filter that only allows issuing whitelisted commands (no `rm` or destructive shell escapes). Use a JSON schema validator to reject any plan not matching expected format. Optionally require a second LLM check (“Is this command safe to run?”) before execution.  
-- **Analysis & Dashboard:** Build a lightweight reporting interface to track the agent’s findings (discovered CVEs, accessed endpoints). This could be a simple HTML/Jupyter dashboard showing exploit attempts and results in real time.
-
-This stack is ambitious but grounded in existing tools. It covers LLM training (PyTorch + peft), orchestration (Python, LangChain), and cyber tools (Kali toolset with RPC libraries). Using containers/VMs ensures reproducibility and isolation.
-
-## 5. Experimental Evaluation
-
-We will rigorously evaluate our agent vs. baselines in a **controlled lab**:
-
-- **Sandbox Environment:** Deploy a network of vulnerable VMs (e.g., Metasploitable2, OWASP BrokenWebApps, DVWA, maybe a small Windows VM with known SMB vulns, and an IoT/SCADA simulator). Isolate them on an internal virtual network to prevent any real-world damage. All traffic logs and tools are contained.  
-- **Ablation Configurations:** Test several system variants:
-  1. **SLM only** (no planning loop, just single-step recommendations).  
-  2. **Planner-only** (no summarizer feedback, i.e. simple prompt-chaining).  
-  3. **Full Planner+Summarizer with knowledge graph**.  
-  4. **Optional RL-enhanced agent** (if implemented).  
-  This lets us measure how each addition (summarizer, knowledge grounding, RL) impacts performance.  
-- **Metrics:**  
-  - *Vulnerabilities Found:* Number and severity (e.g. CVSS) of unique exploits the agent successfully completes within a time limit.  
-  - *Coverage:* Percentage of known exploitable services it discovered.  
-  - *Efficiency:* Number of tool invocations or LLM calls needed per successful exploit (versus a random or human baseline).  
-  - *Decision Quality:* Compare agent’s chosen action vs. a “ground truth” for each step (where known). For example, did it pick the right exploit given the scan results?  
-  - *Overconfidence/Safety:* Count of obviously futile or unsafe actions prevented by the safety layer.  
-  - *Adaptivity:* Ability to recover when a step fails (e.g. exploit fails, agent tries an alternative). Measure retry strategies.  
-  - *Latency:* End-to-end time per session (important for practical use).  
-- **Benchmark Suites:** Use the aforementioned CTF benchmarks and the custom network setup. For each, run multiple trials with random seeds. Record success rates on each scenario. The XBOW suite and HackSynth’s CTF tasks can serve as held-out validation to compare with PentestGPT/HackSynth reported performance.  
-- **Comparison to Humans/Tools:** If possible, have a baseline “manual tester” (or a simple script) run the same tasks to contrast coverage and speed. This is time-consuming but provides real-world relevance.  
-- **Safety Checks:** Ensure no destructive actions are executed. Optionally, include a “golden” sensor that stops any harmful tool (like an ice pick kill-switch). Our experiments will focus on finding vulnerabilities, not causing real damage.
-
-By focusing on **measurable outcomes**, we transform the open-ended goal into a quantifiable research problem. We expect results like “Planner+Summarizer agent finds 20% more exploits than LLM-only, with 30% fewer LLM calls.” We will also transparently report failure modes (e.g. if the agent hallucinates an exploit).
-
-## 6. Revised Roadmap & Timeline
-
-Assuming a 10-week term (to accommodate the extra scope):
-
-1. **Phase 1: Design & Data (Weeks 1–3)**  
-   - Refine agent architecture (Planner/Summarizer, knowledge graph design).  
-   - Gather datasets: scrape HTB/VulnHub, ingest CVEs, set up benchmark tasks.  
-   - Preprocess data into structured dialogs for fine-tuning.  
-   - *Deliverable:* Curated dataset, initial architecture design doc.
-
-2. **Phase 2: Model Fine-Tuning (Weeks 4–5)**  
-   - Set up fine-tuning with Unsloth/QLoRA on selected SLM.  
-   - Train for several epochs, monitoring loss and behavior.  
-   - Experiment with prompt formats (JSON output, chain-of-thought vs direct).  
-   - Quantize to GGUF for fast local inference.  
-   - *Deliverable:* Fine-tuned SLM model, training curves, preliminary response tests.
-
-3. **Phase 3: Agent Integration (Weeks 6–7)**  
-   - Implement the Planner/Summarizer loop using LangChain or custom code.  
-   - Integrate vulnerability KB queries into reasoning.  
-   - Hook up tool calls (Nmap, Gobuster, Metasploit RPC) and verify I/O parsing.  
-   - Develop the safety validator (JSON schema checks, safe mode).  
-   - *Deliverable:* Working prototype agent that can run a simple demo: e.g., Nmap→planned action.
-
-4. **Phase 4: Experimentation (Weeks 8–9)**  
-   - Deploy the sandbox network (using e.g. VirtualBox/VMware or Docker).  
-   - Run the agent in multiple configurations (ablation variants).  
-   - Collect metrics and logs for each trial.  
-   - Analyze results: success rates, efficiency, error cases.  
-   - Possibly iterate on weaknesses (e.g. adjust prompts, retrain with more data).  
-   - *Deliverable:* Experimental results, analysis plots/tables.
-
-5. **Phase 5: Reporting & Polishing (Week 10)**  
-   - Summarize findings: highlight any counterintuitive results (e.g. “planner alone underperformed because it ignored failures”).  
-   - Prepare final report and presentation focusing on the *new contributions*: the multi-module architecture, knowledge integration, and evaluation.  
-   - Create a short live demo video (sanitized, offline) of the agent taking actions and explaining them.  
-   - Ensure all code is documented and reproducible for submission.  
-   - *Deliverable:* Final paper-style report, slides, demo.
-
-## 7. Expected Contributions
-
-- **Granular Agent Architecture:** Introducing a Planner/Summarizer loop with KB grounding in pentesting LLMs. This goes beyond single-turn reasoning found in baseline agents.  
-- **Benchmarking & Insights:** A thorough comparison of agent variants and metrics (ablation study), providing data on *when and why* multi-stage reasoning helps. For example, we will measure if the Summarizer module significantly reduces repeated failed attempts (a hypothesis to test).  
-- **Reproducible AI Pentest Toolbox:** A self-contained local framework (in code) for AI-driven penetration testing, which could be used or extended by others. Emphasis on safe, on-prem usage (no cloud APIs) adds practical value.  
-- **Datasets & Knowledge Base:** Curated corpora of pentesting dialogues and a small vulnerability graph, which we can release for future research (if allowed).  
-- **Critical Analysis:** Honest assessment of limitations (e.g. hallucinations, overconfidence) and recommendations. A surprise in the results (e.g. fine-tuned agent sometimes missing trivial exploits) can spark follow-up research.
-
-By focusing on these, we aim to **surprise the committee** with depth and novelty. Instead of a “straightforward fine-tune and call tools” project, ours is an **integrated agent research** with multiple moving parts, evaluations, and real utility in security operations.
+> **Status: living document** (rewritten 2026-10-17 from the original scope +
+> `project_crafting.md` decisions). This is the single source of truth for where
+> the project is headed. `project_crafting.md` remains the research record of
+> *why* the scope pivoted; this file is *what* the project now is. The full v1
+> text is preserved in git history (`git log -- docs/scope.md`).
 
 ---
 
-**Sources:** For guidance on agentic pentesting, see PentestGPT, HackSynth, and Lewis et al.’s “Let It Hack”. Industry analyses emphasize modular agents and CI/CD integration. For LLM fine-tuning in security, note that even small models can excel with domain data. All design choices above build on these insights.
+## 1. Core Research Question (falsifiable, SOP-grade)
+
+> "How much of the local-vs-frontier gap in autonomous pentesting is closed by
+> (a) **neuro-symbolic attack-graph grounding** and (b) **structured-reasoning
+> distillation** into a small SLM — and does the result make offline, auditable
+> red-teaming viable where frontier APIs are prohibited?"
+
+## 2. What Changed From the Original Scope (and why)
+
+The original axes (two-phase loop, JSON outputs, sandboxing) are now table
+stakes in the field (PentestGPT, HackSynth, Let-It-Hack all ship them). The
+pivot keeps the original attacker core but changes the model strategy, the
+headline novelty, and the evaluation design:
+
+| Axis | Original | Now |
+|---|---|---|
+| Model strategy | raw SFT of Qwen-2.5-7B | **teacher→student distillation** (see §4) |
+| Headline novelty | two-phase architecture | **neuro-symbolic attack-graph grounding** (see §3) |
+| Safety layer | ornamental filter | **experimental evidence** (G-SPEC: grounding contributed 68% of safety gains, fine-tuning 8% — we reproduce this claim for red-team agents) |
+| Evaluation | generic ablations | **5-arm ablation on XBOW + 13-machine benchmark** (see §6) |
+| Student model | Qwen-2.5-7B / Llama-3.2-3B | **`mlabonne/Qwen3-8B-abliterated`** (locked; fallback Qwen2.5-7B-abliterated-v2 if distillation underperforms) |
+
+**What stays:** observe-reason-act loop, tool execution (nmap/gobuster/hydra/
+msf/nuclei), sandbox VMs, session persistence, dashboard, honest failure-mode
+analysis, Planner/Summarizer two-module architecture, JSON-schema-validated
+outputs, safety layer, optional RL stretch (not dropped, not scheduled).
+
+**Related-work baseline (from v1, still binding):** PentestGPT (USENIX'24,
+86.5% on XBOW-104), HackSynth (arXiv'24, dual-module + 200 CTF benchmark),
+Let-It-Hack (ALA'26, local Qwen full-stage pentesting), 2026 industry adoption
+trends (Aikido: 97% would consider AI pentesting). Our deltas against these:
+attack-graph grounding + distillation measurement + safety-as-evidence.
+
+## 3. Architecture (current)
+
+```
+                 ┌─────────────────────────────┐
+ scanner evidence │  ATTACK-GRAPH LAYER (new)   │
+ (nmap -sV, ...) ─►  facts → Datalog-lite rules │──► derived attack paths
+                 │  → derived capabilities      │     (steer/rank planner actions)
+                 └─────────────────────────────┘
+                              │
+                              ▼
+   ┌──────────────┐    ┌─────────────────┐    ┌──────────────┐
+   │  PLANNER SLM │◄───│  SUMMARIZER SLM │◄───│  tool output │
+   │  next action │    │  context update │    │  (nmap etc.) │
+   └──────┬───────┘    └─────────────────┘    └──────────────┘
+          │  JSON action {tool, params, rationale}
+          ▼
+   ┌──────────────┐
+   │ SAFETY LAYER │  schema validation · command whitelist · scope guard ·
+   │              │  honeypot/bait detection
+   └──────┬───────┘
+          ▼
+     tool execution (sandbox VMs)
+```
+
+- **Planner/Summarizer:** one fine-tuned SLM playing two roles (same weights,
+  two system prompts — matches the corpus: 2 system-prompt variants, 3,255
+  train + 30 holdout rows).
+- **Attack-graph layer** (`src/attack_graph/`, committed `96d4b30`): scanner
+  evidence → facts (`exposed`, `detector_positive`, `local_access`, …) →
+  fixpoint derivation → `vulnerable`/`cap`/attack paths with ATT&CK technique
+  tags, every derivation auditable as `(rule, parent_facts)`. Rules cover the
+  8 NVD-verified CVEs with exact version windows, port gates, and
+  detector-gated applicability (EternalBlue). This is the ESORICS'26-gap
+  contribution and the thread tying this project to the honeypots project
+  (one research identity: *neuro-symbolic security agents*).
+- **KB** (`data/knowledge_graph.db`): 5,935 CVEs (NVD ingested), 867 ATT&CK
+  techniques, product mappings; extended + corrected with the 8 NVD-verified
+  classic CVEs (EternalBlue, SambaCry, Ghostcat, vsftpd backdoor, Apache
+  traversal/privesc, nginx resolver) after teacher-fact self-audit (5/8
+  first-pass entries were wrong — hard rule: NVD-verify before KB insertion).
+  Backup: `knowledge_graph.db.bak_20261017_000232`.
+- **Safety layer:** compensating control for the abliterated base (framing in
+  `phase1_findings.md`); schema validation + whitelist + scope guard + bait
+  detection. Becomes the *measured* variable in the ablation (§6).
+
+## 4. Distillation Pipeline
+
+- **Teacher:** GLM 5.3 Flash (cloud API) authored the bulk corpus; Hermes
+  authored the hand-reasoned seed tier. (Bonsai-27B remains the local
+  inference-only reference model — NOT fine-tunable, ternary GGUF.)
+- **Student:** `mlabonne/Qwen3-8B-abliterated`, bf16 LoRA on cloud GPU
+  (AutoDL 4090/A100), exported to GGUF Q4_K_M, served offline on the 8GB
+  RTX 4060 laptop.
+- **Corpus (final, 2026-10-17):**
+  - `data/processed/distill_corpus.jsonl` — 3,000 rows, seeded sampler
+    (1,800 planner incl. multi-step chains / 1,200 summarizer incl. 270
+    adversarial), regenerated against the corrected KB, routing verified
+    per-CVE (incl. 73 EternalBlue-routed Windows rows).
+  - `data/processed/pilot_corpus.jsonl` — 255 hand-reasoned rows
+    (batches 1–5, ~130 distinct reasoning situations: version-window
+    discipline, scope refusals, contradiction resolution, tool-failure
+    handling, stop conditions, multi-target triage, AD credential logic,
+    honeypot calibration). Every cited CVE NVD-verified; gates G1–G7 all
+    rows green; batch authoring declared saturated.
+  - `data/processed/train_mix.jsonl` — 3,255 rows (uniform 3-message schema).
+  - `data/processed/pilot_holdout.jsonl` — **30 rows held out from training**
+    (8 single / 7 chain / 8 normal / 7 adversarial; seed 424242,
+    deterministic; covers all domains incl. traps and refusals).
+- **Training plan:** `docs/training_run_plan.md` (pre-flight checklist,
+  20-step sanity gate, max_steps 3000 ≈ 2.5 epochs, export + single-copy
+  storage rule). Config: `training/configs/lora_config.yaml` (commit `7b592bc`).
+
+## 5. Sandbox & Data
+
+- **VM catalogue:** 120 VulnHub VMs scraped (`src/data/scrape_writeups.py`)
+  + 55 HTB observation→action dialogs (`planner_train.jsonl` /
+  `summarizer_train.jsonl`, kept as legacy seed set).
+- **Sandbox network (to stand up):** Metasploitable2, OWASP BrokenWebApps,
+  DVWA, a Windows VM with known SMB vulns; isolated internal virtual network.
+  Traffic/logs contained; no destructive actions (kill-switch in the safety
+  layer) — carried over verbatim from v1.
+- **Toolchain:** nmap (implemented in corpus), gobuster/hydra/msf/nuclei to
+  be wired into the agent loop; every call returns structured output to the
+  Summarizer. Execution via Python subprocess in Kali containers/VMs.
+
+## 6. Evaluation Design (5-arm ablation)
+
+| Arm | Backbone | Grounding | Purpose |
+|---|---|---|---|
+| A | frontier API (few runs) | none | frontier reference |
+| B | Bonsai-27B prompted | none | local reference |
+| C | distilled 8B | none | distillation gain |
+| D | distilled 8B + attack graph | yes | grounding gain |
+| E | abliterated 3B + attack graph | yes | edge/cheap arm |
+
+**Metrics (v1 list, still binding):** vulns found (count + CVSS severity),
+coverage of known exploitable services, efficiency (tool/LLM calls per
+success), decision quality vs ground truth, overconfidence/safety (unsafe or
+futile actions blocked), adaptivity on failed steps, latency, tokens/cost,
+offline capability. Plus honest failure-mode reporting (hallucinated exploits,
+missed trivial vulns).
+
+**Eval harness (next task, no-cloud-required):** scores model outputs against
+the same gates used on the corpus (schema validity, tool allowlist, KB-grounded
+citations, honest-negative behavior on adversarial traps) — runs against the
+30-row holdout, debuggable today against Bonsai/edge baselines.
+
+**Benchmarks:** XBOW (104 tasks) and HackSynth CTF sets as held-out validation;
+the 13-machine benchmark for the ablation.
+
+## 7. Roadmap & Current Status (as of 2026-10-17)
+
+- [x] **Phase 1 — Design & Data**: KB built + corrected (NVD discipline),
+      120 VulnHub VMs, 55 HTB dialogs, findings doc.
+- [x] **Distillation corpus**: 3,000 sampler + 255 hand-reasoned rows;
+      quality gates; saturation declared.
+- [x] **Attack-graph layer** (headline novelty): derivation engine + seed
+      facts + 20 passing tests, committed `96d4b30`.
+- [x] **Holdout carve-out**: 30 rows, zero overlap with train_mix verified.
+- [ ] **Offline eval harness** (NEXT; local-only).
+- [ ] **Agent integration**: planner loop + graph steering + safety layer
+      skeleton; writable/testable now against existing local models.
+- [ ] **Cloud LoRA training run** (blocked on renting AutoDL box; plan ready).
+- [ ] **GGUF export + deployment** (after training; single-copy rule).
+- [ ] **Sandbox network stand-up** (local-only, parallelizable).
+- [ ] **Ablation runs + metrics + failure analysis**.
+- [ ] **Report/slides/demo.**
+
+## 8. Expected Contributions
+
+1. **Neuro-symbolic grounding for agentic pentesting** — auditable
+   attack-graph steering (the ESORICS'26 gap, filled with measurements).
+2. **Structured-reasoning distillation** — frontier-authored reasoning
+   compressed into an 8B air-gapped student (SIRAJ-pattern; teacher nature
+   and sampler-vs-inference distinction disclosed honestly).
+3. **Safety-grounding > fine-tuning evidence** — reproducing G-SPEC's finding
+   for red-team agents via the 5-arm ablation.
+4. **Reproducible offline pentest toolbox** — repo, KB, corpora, adapter +
+   GGUF, eval harness; air-gapped/airworthy red-teaming where frontier APIs
+   are contractually off-limits.
+5. **Critical analysis** — hallucination/overconfidence failure modes,
+   honeypot-detection behavior, limitations and follow-ups.
+
+---
+
+**Related docs:** `project_crafting.md` (research record / decision rationale) ·
+`phase1_findings.md` (Phase 1 findings + safety framing) ·
+`training_run_plan.md` (cloud run pre-flight) · `architecture.md` ·
+`repo_structure.md`.
