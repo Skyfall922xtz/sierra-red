@@ -12,7 +12,7 @@ multi-layer safety controls.
 - [x] Repo structure defined
 - [x] Dataset pipeline — writeup scraper (VulnHub live scrape, 120 VMs), HTB/GitHub writeup parser (69 writeups → 55 real obs→action dialogs)
 - [x] Knowledge graph built — `data/knowledge_graph.db`: 867 ATT&CK techniques, 5,935 NVD CVEs, 4,571 product mappings, CVSS-ranked query path verified
-- [x] Training data preparation — `data/processed/planner_train.jsonl` + `summarizer_train.jsonl` (55 each; seed set, synthetic expansion is Phase 2)
+- [x] Training data preparation — two-corpus structure: `data/processed/distill_corpus.jsonl` (3,000 sampler rows, GLM-labeled) + `data/processed/pilot_corpus.jsonl` (285 hand-reasoned seed rows, NVD-verified); KB extended with 8 NVD-verified classic CVEs (EternalBlue, SambaCry, Ghostcat, vsftpd backdoor, Apache traversal/privesc, nginx resolver) after teacher-fact self-audit caught 5/8 wrong-from-memory entries
 - [x] Bonsai 2 27B researched — ternary 1.72 bpw compression of Qwen3.8-27B; inference-only (see `docs/phase1_findings.md`)
 - [x] Project re-crafted for 2026 landscape + SOP (see `docs/project_crafting.md`) — distillation + attack-graph grounding, no capability fine-tuning race
 - [x] Student model staged locally — `Qwen3-8B-abliterated` Q4_K_M downloaded, sha256-verified, loads and generates on the 8 GB card
@@ -44,6 +44,7 @@ ollama run sierra-student          # ollama (registered from scripts/Modelfile.s
 | Role | Model | Runtime | Status |
 |---|---|---|---|
 | Teacher | GLM 5.3 Flash | cloud API | distillation teacher — authored the full SFT corpus `data/processed/distill_corpus.jsonl` (3,000 validated examples: 1,800 planner incl. multi-step chains, 1,200 summarizer incl. 270 adversarial honeypot cases); every example passed the schema + tool-allowlist validator |
+| Seed rows | Hermes (hand-reasoned) | local | `data/processed/pilot_corpus.jsonl` — 285 hand-authored rows covering ~130 distinct reasoning situations (scope refusals, version-window discipline, contradiction resolution, tool-failure handling, stop conditions, multi-target triage, honeypot calibration); every cited CVE NVD-verified and present in the KB |
 | Student | Qwen3-8B-abliterated Q4_K_M (bartowski imatrix) | llama.cpp / ollama | **local, single copy** — ollama blob `sha256-361557e6…81ead` (5.0 GB; no project duplicate), 27.2 tok/s on the 8 GB card |
 | Student (train) | `mlabonne/Qwen3-8B-abliterated` bf16 | HF → cloud LoRA | to train on AutoDL |
 | Edge arm | qwen2.5-3b-instruct-abliterated | ollama | local, ablation only |
