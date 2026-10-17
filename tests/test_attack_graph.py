@@ -127,6 +127,30 @@ class TestDerivation(unittest.TestCase):
         # h1 must NOT be marked vulnerable to vsftpd CVE
         self.assertNotIn(("vulnerable", "h1", "CVE-2011-2523"), g.facts)
 
+    def test_contradictory_banners_fail_closed(self):
+        # Samba + Windows SMB banners on the same port: fail closed — conflict
+        # fact emitted, ZERO vulnerable derivations until resolved
+        g = self._derive([(445, "Samba", "4.7.6-Ubuntu"),
+                          (445, "Microsoft Windows SMB", "7")])
+        conflicts = [f for f in g.facts if f[0] == "conflict"]
+        vulns = [f for f in g.facts if f[0] == "vulnerable"]
+        self.assertEqual(len(conflicts), 1, "conflict fact must be emitted")
+        self.assertEqual(vulns, [], "no CVE derivation from contradictory evidence")
+
+    def test_conflict_does_not_poison_other_ports(self):
+        # a conflicted port must not suppress derivation on clean ports
+        g = self._derive([(445, "Samba", "4.7.6-Ubuntu"),
+                          (445, "Microsoft Windows SMB", "7"),
+                          (80, "Apache httpd", "2.4.49")])
+        self.assertIn(("vulnerable", "h1", "CVE-2021-41773"), g.facts)
+
+    def test_ajp_inference_not_flagged_as_conflict(self):
+        # our own AJP->tomcat inference must not trip the conflict detector
+        g = self._derive([(8080, "Tomcat", "9.0.30"),
+                          (8009, "Apache JServ Protocol (AJP13)", "13")])
+        self.assertFalse([f for f in g.facts if f[0] == "conflict"])
+        self.assertIn(("vulnerable", "h1", "CVE-2020-1938"), g.facts)
+
     def test_paths_have_techniques(self):
         g = self._derive([(21, "vsftpd", "2.3.4")])
         paths = g.attack_paths("h1")

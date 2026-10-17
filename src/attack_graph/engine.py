@@ -93,8 +93,23 @@ class Graph:
             changed = False
             iters += 1
 
-            # R1: banner-based applicability
+            # R1a: conflict detection — contradictory banners on the same host+port
+            # => FAIL CLOSED: no CVE derivation for that (host, port) until resolved.
+            by_port = {}
+            for f in self.facts:
+                if f[0] == "exposed":
+                    by_port.setdefault((f[1], f[2]), set()).add(f[3])
+            for (host, port), prods in by_port.items():
+                prods_norm = {PRODUCT_ALIASES.get(p.lower(), p.lower()) for p in prods}
+                if len(prods_norm) > 1:
+                    changed |= self.add(("conflict", host, port, tuple(sorted(prods_norm))),
+                                        via=("contradiction_detected", (host, port, tuple(sorted(prods_norm)))))
+
+            # R1: banner-based applicability — suppressed entirely for conflicted ports
+            conflicted = {(f[1], f[2]) for f in self.facts if f[0] == "conflict"}
             for (h, port, prod, ver) in [f[1:] for f in self.facts if f[0] == "exposed"]:
+                if (h, port) in conflicted:
+                    continue  # fail closed: resolve fingerprints before any CVE reasoning
                 prod = PRODUCT_ALIASES.get(prod.lower(), prod.lower())
                 for cve, meta in CVE_WINDOWS.items():
                     if meta is None:
@@ -111,13 +126,28 @@ class Graph:
 
             # R1b: AJP port infers tomcat product presence (nmap can't banner AJP
             # products; the host's tomcat version from the HTTP banner combines
-            # with the AJP port to form the Ghostcat precondition pair)
+            # with the AJP port to form the Ghostcat precondition pair).
+            # Injected as ajp_inferred (NOT exposed) so the R1a conflict detector
+            # never mistakes our own inference for contradictory evidence.
             ajp_hosts = {f[1] for f in self.facts if f[0] == "exposed" and f[3] == "Apache JServ Protocol (AJP13)"}
             tomcat_vers = {f[4] for f in self.facts if f[0] == "exposed" and PRODUCT_ALIASES.get(f[3].lower(), f[3].lower()) == "tomcat"}
             for h in ajp_hosts & {f[1] for f in self.facts if f[0] == "exposed"}:
                 for ver in tomcat_vers:
-                    changed |= self.add(("exposed", h, 8009, "tomcat", ver),
+                    changed |= self.add(("ajp_inferred", h, 8009, "tomcat", ver),
                                         via=("ajp_inference", (h, ver)))
+
+            # R1c: ajp_inferred facts join the applicability scan as tomcat-on-8009
+            for (h, port, prod, ver) in [f[1:] for f in self.facts if f[0] == "ajp_inferred"]:
+                for cve, meta in CVE_WINDOWS.items():
+                    if meta is None or meta["product"] != "tomcat":
+                        continue
+                    ports = meta["preconditions"].get("exposed_ports", [])
+                    if ports and port not in ports:
+                        continue
+                    if meta["versions"] is not None and not version_in_range(ver, meta["versions"]):
+                        continue
+                    changed |= self.add(("vulnerable", h, cve),
+                                        via=("vuln_from_ajp_inference", (h, ver, cve)))
 
             # R2: detector-based applicability
             for (h, cve) in [f[1:] for f in self.facts if f[0] == "detector_positive"]:
