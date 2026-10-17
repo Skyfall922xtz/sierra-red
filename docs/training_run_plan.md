@@ -2,7 +2,7 @@
 
 _Status: pre-flight. Not yet launched. Owner: user rents the box, agent runs pre-flight._
 _Config: `training/configs/lora_config.yaml` (synced 2026-10-17, commit `7b592bc`)._
-_Data: `data/processed/train_mix.jsonl` = 3,285 rows (distill_corpus 3,000 + pilot_corpus 285), uniform 3-message schema, validated._
+_Data: `data/processed/train_mix.jsonl` = 3,255 rows (distill_corpus 3,000 + pilot_corpus 255 train, 30 holdout), uniform 3-message schema, validated._
 
 ## Why cloud, not laptop
 
@@ -37,7 +37,7 @@ huggingface-cli download mlabonne/Qwen3-8B-abliterated   # ~16 GB, do this first
 
 ```bash
 # temporarily override max_steps
-python training/train.py --config training/configs/lora_config.yaml --max_steps 20
+python training/train.py --config training/configs/lora_config.yaml   # with max_steps temporarily set to 20 in the YAML (train.py reads only the config)
 ```
 
 Pass criteria: loss decreases over 20 steps, no OOM, tokenization preview sane
@@ -51,9 +51,9 @@ python training/train.py --config training/configs/lora_config.yaml
 ```
 
 - `max_steps: 1020` = 3,255 rows at (bs 2 × grad-accum 4 = 8 effective) ≈ 407 steps/epoch × 2.5 epochs.
-- Epochs decision: 2.5 recommended for 3,285 rows (more epochs risks memorizing
+- Epochs decision: 2.5 recommended for 3,255 rows (more epochs risks memorizing
   the sampler templates in the 3,000-row arm). If loss is still falling at
-  step 3000, resume with +1000 steps — cheap.
+  step 1020, resume with +400 steps — cheap.
 - Expected: train loss from ~2.x → <1.0; watch for plateau (template memorization
   shows as very low loss very early with zero eval movement).
 
