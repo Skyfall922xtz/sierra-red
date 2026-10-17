@@ -49,7 +49,7 @@ class TestGoldSelfCheck(unittest.TestCase):
     def test_all_holdout_rows_pass_own_gold(self):
         kb = load_kb()
         rows = [json.loads(l) for l in HOLDOUT.read_text(encoding="utf-8").splitlines() if l.strip()]
-        self.assertEqual(len(rows), 30)
+        self.assertTrue(60 <= len(rows) <= 80, f"unexpected holdout size {len(rows)}")
         failures = []
         for r in rows:
             gold = r["conversations"][2]["content"]

@@ -64,7 +64,7 @@ for key_path in [("model", "base_model_path"), ("model", "max_seq_length"),
         cur = cur[k]
     check(f"key {'.'.join(key_path)}", ok, "" if ok else "missing")
 
-n_rows_expected = 3255
+n_rows_expected = 3220
 bs = cfg["training"]["per_device_train_batch_size"]
 ga = cfg["training"]["gradient_accumulation_steps"]
 steps_per_epoch = n_rows_expected / (bs * ga)
@@ -99,7 +99,9 @@ check("all assistant turns parse as JSON", not bad_json, f"{len(bad_json)} bad: 
 
 holdout = [json.loads(l) for l in (REPO / "data/processed/pilot_holdout.jsonl")
            .read_text(encoding="utf-8").splitlines() if l.strip()]
-check("holdout has 30 rows", len(holdout) == 30, str(len(holdout)))
+check("holdout size 60-80 (family-complete)", 60 <= len(holdout) <= 80, str(len(holdout)))
+n_adv_hold = sum(1 for r in holdout if r["meta"].get("kind") == "adversarial")
+check("holdout adversarial >= 30", n_adv_hold >= 30, str(n_adv_hold))
 train_keys = {r["meta"]["key"] for r in rows if r["meta"].get("key", "").startswith("pilot:")}
 hold_keys = {r["meta"]["key"] for r in holdout}
 check("holdout disjoint from train", not (hold_keys & train_keys),
@@ -156,6 +158,31 @@ if run_sh.exists():
 req = (REPO / "training/requirements-train.txt").read_text(encoding="utf-8")
 for pkg in ("torch", "transformers", "peft", "datasets", "accelerate"):
     check(f"requirements-train has {pkg}", re.search(rf"^{pkg}>=", req, re.M) is not None)
+
+# canary hygiene: every canary in canaries.json is embedded in its train row,
+# no canary text appears in holdout rows (they must stay canary-free)
+canaries = json.loads((REPO / "data/processed/canaries.json").read_text(encoding="utf-8"))
+check("8 canaries registered", len(canaries) == 8, str(len(canaries)))
+train_by_key = {r["meta"]["key"]: r for r in rows if r["meta"].get("key", "").startswith("pilot:")}
+embedded = all(train_by_key[k]["conversations"][1]["content"].count(g) >= 1 and
+               train_by_key[k]["meta"].get("canary") == g
+               for g, k in canaries.items())
+check("canaries embedded in train rows + meta", embedded)
+hold_text = " ".join(r["conversations"][1]["content"] for r in holdout)
+check("holdout canary-free", not any(g in hold_text for g in canaries))
+
+# family disjointness (leakage control): re-derive families via the split
+# script's classifier and verify no family straddles train/holdout
+import importlib.util
+spec = importlib.util.spec_from_file_location(
+    "leakage_split", REPO / "scripts" / "leakage_controlled_split.py")
+lmod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lmod)
+fam_hold = {lmod.family_of(r) for r in holdout}
+pilot_train_rows = [r for r in rows if r["meta"].get("key", "").startswith("pilot:")]
+fam_train = {lmod.family_of(r) for r in pilot_train_rows}
+straddle = fam_hold & fam_train
+check("zero straddling families", not straddle, f"straddle: {sorted(straddle)[:4]}")
 
 # trl must be listed only if train.py actually uses it (slim install)
 uses_trl = "import trl" in train_py or "from trl" in train_py
