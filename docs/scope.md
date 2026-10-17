@@ -160,9 +160,10 @@ the 13-machine benchmark for the ablation.
 - [x] **Attack-graph layer** (headline novelty): derivation engine + seed
       facts + 20 passing tests, committed `96d4b30`.
 - [x] **Holdout carve-out**: 30 rows, zero overlap with train_mix verified.
-- [ ] **Offline eval harness** (NEXT; local-only).
-- [ ] **Agent integration**: planner loop + graph steering + safety layer
-      skeleton; writable/testable now against existing local models.
+- [x] **Offline eval harness** — DONE (commit `e99d802`).
+- [x] **Agent integration**: planner loop + graph steering + safety layer
+      (`src/agent/`, S1–S5 gates, arm C/D steering switch, 16 tests; preflight
+      script `training/preflight_check.py` — 40 checks all green).
 - [ ] **Cloud LoRA training run** (blocked on renting AutoDL box; plan ready).
 - [ ] **GGUF export + deployment** (after training; single-copy rule).
 - [ ] **Sandbox network stand-up** (local-only, parallelizable).

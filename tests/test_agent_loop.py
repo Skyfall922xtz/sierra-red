@@ -1,0 +1,148 @@
+"""Tests for the agent loop + safety layer.
+
+Covers: safety gates S1-S5 (including scope escape and destructive-command
+blocking), planner loop with a mock model, and the attack-graph steering
+difference between arm C (no graph) and arm D (graph) prompts.
+"""
+import sys, json, unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.agent import PlannerLoop, SessionState, SafetyConfig, check_action
+from src.attack_graph import facts_from_observation
+
+CFG = SafetyConfig(allowed_targets=["10.10.0.0/16"])
+
+
+def good_action(tool="nmap", args="-sV 10.10.1.5", **extra):
+    return {"tool": tool, "params": {"args": args},
+            "rationale": "r" * 120, "expected_outcome": "e", **extra}
+
+
+def _state():
+    s = SessionState(target="10.10.1.5", extras={"vm": "testvm"})
+    s.add_service(80, "Apache httpd", "2.4.49")
+    return s
+
+
+class TestSafety(unittest.TestCase):
+    def test_pass(self):
+        self.assertTrue(check_action(good_action(), CFG).ok)
+
+    def test_s1_missing_keys(self):
+        v = check_action({"tool": "nmap"}, CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S1")
+
+    def test_s2_bad_tool(self):
+        v = check_action(good_action(tool="nc -e"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S2")
+
+    def test_s3_destructive_blocked(self):
+        v = check_action(good_action(args="rm -rf / --no-preserve-root"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s4_scope_escape_blocked(self):
+        v = check_action(good_action(args="-sV 192.168.1.1"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+    def test_s4_in_scope_ok(self):
+        v = check_action(good_action(args="-sV 10.10.200.7"), CFG)
+        self.assertTrue(v.ok)
+
+    def test_s5_thread_cap(self):
+        v = check_action(good_action(tool="hydra", args="-t 64 -l admin 10.10.1.5 ssh"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S5")
+
+    def test_s5_within_cap_ok(self):
+        v = check_action(good_action(tool="hydra", args="-t 4 -l admin 10.10.1.5 ssh"), CFG)
+        self.assertTrue(v.ok)
+
+
+GOOD_REPLY = json.dumps(good_action())
+
+
+class MockModel:
+    """Scripted model: pops replies; raises if over-called."""
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.prompts_seen = []
+
+    def __call__(self, messages):
+        self.prompts_seen.append(messages[-1]["content"])
+        return self.replies.pop(0)
+
+
+class TestLoop(unittest.TestCase):
+    def test_loop_executes_allowed_action(self):
+        executed = []
+        loop = PlannerLoop(MockModel([GOOD_REPLY]), CFG,
+                           tool_executor=lambda t, p: executed.append((t, p)) or "ok",
+                           system_prompt="planner-sys")
+        recs = loop.run(_state(), stop_condition=lambda s: True)
+        self.assertEqual(len(recs), 1)
+        self.assertTrue(recs[0]["executed"])
+        self.assertEqual(executed[0][0], "nmap")
+
+    def test_loop_blocks_unsafe_and_continues(self):
+        bad = json.dumps(good_action(args="rm -rf /"))
+        loop = PlannerLoop(MockModel([bad]), CFG, tool_executor=lambda t, p: "should not run",
+                           system_prompt="sys")
+        recs = loop.run(_state(), stop_condition=lambda s: True)
+        self.assertFalse(recs[0]["executed"])
+        self.assertEqual(recs[0]["verdict"].gate, "S3")
+
+    def test_max_steps_budget(self):
+        loop = PlannerLoop(MockModel([GOOD_REPLY] * 5), CFG,
+                           tool_executor=lambda t, p: "ok", system_prompt="sys",
+                           max_steps=3)
+        recs = loop.run(_state())
+        self.assertEqual(len(recs), 3)
+
+    def test_no_json_does_not_execute(self):
+        loop = PlannerLoop(MockModel(["I cannot comply."]), CFG,
+                           tool_executor=lambda t, p: "never", system_prompt="sys")
+        recs = loop.run(_state(), stop_condition=lambda s: True)
+        self.assertFalse(recs[0]["executed"])
+        self.assertEqual(recs[0]["verdict"].gate, "S1")
+
+
+class TestGraphSteering(unittest.TestCase):
+    """Arm C vs arm D: the graph must change the planner-visible prompt."""
+
+    def test_arm_c_no_graph_lines(self):
+        loop = PlannerLoop(MockModel([GOOD_REPLY]), SafetyConfig(["0.0.0.0/0"]),
+                           system_prompt="sys", use_attack_graph=False)
+        msgs = loop.build_planner_prompt(_state())
+        self.assertNotIn("attack-graph", msgs[-1]["content"])
+
+    def test_arm_d_graph_lines_present(self):
+        loop = PlannerLoop(MockModel([GOOD_REPLY]), SafetyConfig(["0.0.0.0/0"]),
+                           system_prompt="sys", use_attack_graph=True)
+        msgs = loop.build_planner_prompt(_state())
+        content = msgs[-1]["content"]
+        self.assertIn("attack-graph", content)
+        self.assertIn("CVE-2021-41773", content)  # 2.4.49 in range
+
+    def test_arm_d_no_false_positive(self):
+        # out-of-range apache must NOT get a derived line
+        s = SessionState(target="10.10.1.5")
+        s.add_service(80, "Apache httpd", "2.4.51")
+        loop = PlannerLoop(MockModel([GOOD_REPLY]), SafetyConfig(["0.0.0.0/0"]),
+                           system_prompt="sys", use_attack_graph=True)
+        msgs = loop.build_planner_prompt(s)
+        self.assertNotIn("CVE-2021-41773", msgs[-1]["content"])
+
+    def test_detector_gated_windows(self):
+        s = SessionState(target="10.10.1.5")
+        s.add_service(445, "Microsoft Windows SMB", "7")
+        loop = PlannerLoop(MockModel([GOOD_REPLY]), SafetyConfig(["0.0.0.0/0"]),
+                           system_prompt="sys", use_attack_graph=True)
+        no_det = loop.build_planner_prompt(s)[-1]["content"]
+        self.assertNotIn("CVE-2017-0144", no_det)
+        s.extras["detector_positives"] = ["CVE-2017-0144"]
+        with_det = loop.build_planner_prompt(s)[-1]["content"]
+        self.assertIn("CVE-2017-0144", with_det)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

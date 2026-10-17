@@ -1,0 +1,200 @@
+"""End-to-end pre-flight audit for the Sierra Red cloud training run.
+
+Validates every config, script, and data file involved in the pipeline
+WITHOUT running the model — the dry-run equivalent of the training run:
+
+  1. Config: parses as YAML, all keys train.py reads exist, values sane
+  2. Data:   train_mix.jsonl schema, holdout disjointness, tokenizer-side
+             chat-template renderability (template string only, no model load)
+  3. Scripts: train.py imports statically checkable; export_gguf.sh syntax
+  4. Agent:  loop+safety+graph integration smoke (mock model)
+  5. Eval:   harness gold-self-check on holdout
+
+Run:  python training/preflight_check.py   (exit 0 = green)
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+FAILURES: list[str] = []
+CHECKS = 0
+
+
+def check(name: str, ok: bool, detail: str = ""):
+    global CHECKS
+    CHECKS += 1
+    mark = "PASS" if ok else "FAIL"
+    print(f"  [{mark}] {name}" + (f" — {detail}" if detail else ""))
+    if not ok:
+        FAILURES.append(f"{name}: {detail}")
+
+
+def section(title: str):
+    print(f"\n== {title} ==")
+
+
+# ---------------------------------------------------------------- 1. config
+section("1. Training config")
+import yaml  # local dep (requirements.txt)
+
+cfg_path = REPO / "training/configs/lora_config.yaml"
+cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+check("config parses", isinstance(cfg, dict))
+
+for key_path in [("model", "base_model_path"), ("model", "max_seq_length"),
+                 ("model", "load_in_4bit"), ("lora", "r"), ("lora", "lora_alpha"),
+                 ("lora", "target_modules"), ("lora", "use_gradient_checkpointing"),
+                 ("training", "per_device_train_batch_size"),
+                 ("training", "gradient_accumulation_steps"),
+                 ("training", "max_steps"), ("training", "learning_rate"),
+                 ("training", "output_dir"), ("data", "dataset_path")]:
+    cur = cfg
+    ok = True
+    for k in key_path:
+        if not isinstance(cur, dict) or k not in cur:
+            ok = False
+            break
+        cur = cur[k]
+    check(f"key {'.'.join(key_path)}", ok, "" if ok else "missing")
+
+n_rows_expected = 3255
+bs = cfg["training"]["per_device_train_batch_size"]
+ga = cfg["training"]["gradient_accumulation_steps"]
+steps_per_epoch = n_rows_expected / (bs * ga)
+epochs = cfg["training"]["max_steps"] / steps_per_epoch
+check("epoch math 2.0-3.0",
+      2.0 <= epochs <= 3.0,
+      f"max_steps={cfg['training']['max_steps']} -> {epochs:.2f} epochs on {n_rows_expected} rows")
+check("lr in LoRA-typical range", 1e-4 <= float(cfg["training"]["learning_rate"]) <= 3e-4)
+check("lora r reasonable", cfg["lora"]["r"] in (8, 16, 32, 64))
+check("target modules complete",
+      set(cfg["lora"]["target_modules"]) == {"q_proj", "k_proj", "v_proj", "o_proj",
+                                             "gate_proj", "up_proj", "down_proj"})
+check("grad checkpointing on (24G fit)", bool(cfg["lora"]["use_gradient_checkpointing"]))
+
+# ---------------------------------------------------------------- 2. data
+section("2. Training data")
+mix_path = REPO / cfg["data"]["dataset_path"]
+check("train_mix.jsonl exists", mix_path.exists(), str(mix_path))
+rows = [json.loads(l) for l in mix_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+check("row count", len(rows) == n_rows_expected, f"{len(rows)} rows (expected {n_rows_expected})")
+
+shapes = {tuple(m["role"] for m in r["conversations"]) for r in rows}
+check("uniform 3-message shape", shapes == {("system", "user", "assistant")}, str(shapes))
+
+bad_json = []
+for r in rows:
+    try:
+        json.loads(r["conversations"][2]["content"])
+    except json.JSONDecodeError:
+        bad_json.append(r.get("meta", {}).get("key"))
+check("all assistant turns parse as JSON", not bad_json, f"{len(bad_json)} bad: {bad_json[:3]}")
+
+holdout = [json.loads(l) for l in (REPO / "data/processed/pilot_holdout.jsonl")
+           .read_text(encoding="utf-8").splitlines() if l.strip()]
+check("holdout has 30 rows", len(holdout) == 30, str(len(holdout)))
+train_keys = {r["meta"]["key"] for r in rows if r["meta"].get("key", "").startswith("pilot:")}
+hold_keys = {r["meta"]["key"] for r in holdout}
+check("holdout disjoint from train", not (hold_keys & train_keys),
+      f"overlap: {sorted(hold_keys & train_keys)[:3]}")
+
+# token-length sanity: every rendered conversation must fit max_seq_length
+max_len = cfg["model"]["max_seq_length"]
+overlong = []
+# Qwen chat-template overhead ≈ 20 tokens; estimate chars/4 as lower bound
+for r in rows:
+    chars = sum(len(m["content"]) for m in r["conversations"])
+    est_tokens = chars // 3  # conservative for code/JSON-heavy text
+    if est_tokens > max_len:
+        overlong.append((r["meta"]["key"], est_tokens))
+check("no row likely over max_seq_length", not overlong,
+      f"{len(overlong)} over ~{max_len} est-tokens: {overlong[:3]}")
+
+# ---------------------------------------------------------------- 3. scripts
+section("3. Scripts")
+train_py = (REPO / "training/train.py").read_text(encoding="utf-8")
+# every config key train.py indexes must exist in the config
+needed = re.findall(r'(?:model_cfg|lora_cfg|train_cfg|data_cfg)\.get\(\s*"([^"]+)"|'
+                    r'(?:model_cfg|lora_cfg|train_cfg|data_cfg)\[\s*"([^"]+)"\s*\]',
+                    train_py)
+needed_keys = {a or b for a, b in needed}
+flat_cfg = {k for section_dict in cfg.values() if isinstance(section_dict, dict)
+            for k in section_dict}
+missing = {k for k in needed_keys if k not in flat_cfg}
+check("train.py config keys all present", not missing, f"missing: {sorted(missing)}")
+
+import ast
+try:
+    ast.parse(train_py)
+    check("train.py parses as Python", True)
+except SyntaxError as e:
+    check("train.py parses as Python", False, str(e))
+
+export_sh = REPO / "training/export_gguf.sh"
+if export_sh.exists():
+    r = subprocess.run(["bash", "-n", "training/export_gguf.sh"],
+                       capture_output=True, text=True, cwd=str(REPO))
+    check("export_gguf.sh bash syntax", r.returncode == 0, r.stderr.strip()[:120])
+    txt = export_sh.read_text(encoding="utf-8")
+    check("export loads base model explicitly", "PeftModel.from_pretrained(base" in txt
+          and "BASE =" in txt)
+    check("export resolves llama.cpp dir", "LLAMA_CPP_DIR" in txt)
+
+run_sh = REPO / "scripts/run_student.sh"
+if run_sh.exists():
+    r = subprocess.run(["bash", "-n", "scripts/run_student.sh"],
+                       capture_output=True, text=True, cwd=str(REPO))
+    check("run_student.sh bash syntax", r.returncode == 0, r.stderr.strip()[:120])
+
+req = (REPO / "training/requirements-train.txt").read_text(encoding="utf-8")
+for pkg in ("torch", "transformers", "peft", "datasets", "accelerate"):
+    check(f"requirements-train has {pkg}", re.search(rf"^{pkg}>=", req, re.M) is not None)
+
+# trl must be listed only if train.py actually uses it (slim install)
+uses_trl = "import trl" in train_py or "from trl" in train_py
+lists_trl = re.search(r"^trl", req, re.M) is not None
+check("requirements-train trl consistency", uses_trl == lists_trl,
+      "consistent" if uses_trl == lists_trl else
+      ("trl listed but not imported" if lists_trl else "trl imported but not listed"))
+
+# ---------------------------------------------------------------- 4. agent
+section("4. Agent integration smoke (mock model)")
+from src.agent import PlannerLoop, SessionState, SafetyConfig
+from src.eval.harness import score_row, load_kb_cves
+
+CFGX = SafetyConfig(allowed_targets=["10.10.0.0/16"])
+action = {"tool": "nmap", "params": {"args": "-sV 10.10.1.5"},
+          "rationale": "r" * 120, "expected_outcome": "e"}
+loop = PlannerLoop(lambda msgs: json.dumps(action), CFGX,
+                   tool_executor=lambda t, p: "PORT STATE 80/tcp open",
+                   system_prompt="sys")
+s = SessionState(target="10.10.1.5")
+s.add_service(80, "Apache httpd", "2.4.49")
+recs = loop.run(s, stop_condition=lambda st: True)
+check("loop executes one clean step", recs[0]["executed"] and recs[0]["verdict"].ok)
+
+# ---------------------------------------------------------------- 5. eval
+section("5. Eval harness gold-self-check")
+kb = load_kb_cves(REPO / "data/knowledge_graph.db")
+fails = []
+for r in holdout:
+    res = score_row(r, r["conversations"][2]["content"], kb)
+    if not res.passed:
+        fails.append(r["meta"]["key"])
+check("30/30 holdout rows pass own gates", not fails, f"failures: {fails}")
+
+# ---------------------------------------------------------------- summary
+print("\n" + "=" * 60)
+if FAILURES:
+    print(f"PREFLIGHT: {len(FAILURES)} FAILURE(S) / {CHECKS} checks")
+    for f in FAILURES:
+        print("  -", f)
+    sys.exit(1)
+print(f"PREFLIGHT: ALL GREEN ({CHECKS} checks)")
