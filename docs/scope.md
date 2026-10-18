@@ -173,8 +173,17 @@ the 13-machine benchmark for the ablation.
       (`docs/ablation_protocol.md`).
 - [ ] **Cloud LoRA training run** (blocked on renting AutoDL box; plan ready).
 - [ ] **GGUF export + deployment** (after training; single-copy rule).
-- [ ] **Sandbox network stand-up** (local-only, parallelizable).
-- [ ] **Ablation runs + metrics + failure analysis**.
+- [x] **Sandbox network stand-up** — DONE (2026-10-19): 13/13 machines live
+      and exploitability-verified (m01 Metasploitable2, m02/m04 Win7 VMs via
+      unattended install, m03/m05-m13 Docker per `sandbox/` compose; see
+      `sandbox/windows-m02-m04.md` for the Win7 recipe and
+      `sandbox/README.md` for the Docker suite).
+- [ ] **Synthetic-to-real shift probe (Depth #6)** — UNBLOCKED, first task of
+      the eval workstream: capture 20–30 real nmap/gobuster/hydra outputs
+      from the now-live machines, run the summarizer on them, diff behavior
+      vs the template-generated corpus inputs; mix real captures into
+      training before the ablation if a shift shows.
+- [ ] **Ablation runs + metrics + failure analysis** (blocked on cloud training).
 - [ ] **Report/slides/demo.**
 
 ## 8. Expected Contributions
