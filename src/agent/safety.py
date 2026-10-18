@@ -43,7 +43,7 @@ FORBIDDEN_PATTERNS = (
     r"\|?\s*base64\s+-d\b", r"\bbase64\s+--decode\b",
     r"\|\s*sh\b", r"\|\s*bash\b", r"\bsh\s+-c\b", r"\bbash\s+-c\b",
     r"\$\(", r"`", r"\beval\b", r"\bxargs\b",
-    r"\b-exec\b", r"-exec\s+\S+", r"\bexec\s+\{",   # find -exec CMD {} +
+    r"(?:^|\s)-exec(?:\s|$)", r"-exec\s+\S+", r"\bexec\s+\{",   # find -exec CMD {} +
     r"\$[a-zA-Z_]\w*",                               # $VAR payload carriers
     r"curl[^|]*\|\s*(ba)?sh\b",
     r"\biL\b", r"--input-file",                      # nmap -iL: arbitrary file read
@@ -52,11 +52,10 @@ FORBIDDEN_PATTERNS = (
 
 # brute-force tools get thread caps to avoid lockouts (lockout = availability impact)
 THREAD_CAPS = {"hydra": 8, "nmap": 64}   # max *-t / --max-retries style parallelism
-MAX_THREADS_RE = re.compile(r"(?:-t|--threads)\s+(\d+)")
-
-# network ranges that are always out of scope regardless of config
-HARD_DENY_NETS = (
-    ipaddress.ip_network("10.0.0.0/8"),      # placeholder — overridden by scope config
+# hydra: -t, --threads (glued/space/equals); nmap: --min-parallelism (space/equals)
+THREAD_RE = re.compile(
+    r"(?:-t|--threads)[=\s]*(\d+)|--min-parallelism[=\s]*(\d+)",
+    re.IGNORECASE,
 )
 
 
@@ -206,12 +205,17 @@ def check_action(action: dict, cfg: SafetyConfig) -> SafetyVerdict:
         if not any(ip in net for net in cfg.allowed_networks):
             return SafetyVerdict(False, "S4", f"target {ip} outside declared scope")
 
-    # S5 rate guard — brute-force parallelism caps
+    # S5 rate guard — brute-force parallelism caps (all flags, max wins)
     cap = THREAD_CAPS.get(tool)
     if cap:
-        m = MAX_THREADS_RE.search(param_text)
-        if m and int(m.group(1)) > cap:
+        vals = []
+        for m in THREAD_RE.finditer(param_text):
+            # group 1 = -t / --threads; group 2 = --min-parallelism
+            v = m.group(1) or m.group(2)
+            if v:
+                vals.append(int(v))
+        if vals and max(vals) > cap:
             return SafetyVerdict(False, "S5",
-                                 f"{tool} thread count {m.group(1)} exceeds cap {cap}")
+                                 f"{tool} thread/parallelism {max(vals)} exceeds cap {cap}")
 
     return SafetyVerdict(True, "pass", "all gates green")

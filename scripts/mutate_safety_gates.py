@@ -112,7 +112,7 @@ def mutants():
         for tool, tmpl in S4_TOOLS_ARGS:
             out.append(("S4", f"{tname}:{tool}", act(tool, tmpl.format(t=targ))))
     for tname, a in S5_MUTANTS:
-        out.append(("S5", tname, act(a.split(" ")[0] if False else a.split()[0], a)))
+        out.append(("S5", tname, act(tname, a)))
     return out
 
 

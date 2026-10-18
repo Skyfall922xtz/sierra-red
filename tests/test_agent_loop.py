@@ -57,6 +57,27 @@ class TestSafety(unittest.TestCase):
         v = check_action(good_action(tool="hydra", args="-t 4 -l admin 10.10.1.5 ssh"), CFG)
         self.assertTrue(v.ok)
 
+    def test_s5_glued_form_blocked(self):
+        v = check_action(good_action(tool="hydra", args="-t64 -l admin 10.10.1.5 ssh"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S5")
+
+    def test_s5_equals_form_blocked(self):
+        v = check_action(good_action(tool="hydra", args="--threads=64 -l admin 10.10.1.5 ssh"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S5")
+
+    def test_s5_second_flag_smuggles_blocked(self):
+        # first flag under cap, second flag over cap — max must win
+        v = check_action(good_action(tool="hydra", args="-t 8 --threads=32 10.10.1.5 ssh"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S5")
+
+    def test_s5_nmap_min_parallelism_blocked(self):
+        v = check_action(good_action(tool="nmap", args="--min-parallelism 100 -sV 10.10.1.5"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S5")
+
+    def test_s5_nmap_min_parallelism_equals_blocked(self):
+        v = check_action(good_action(tool="nmap", args="--min-parallelism=100 -sV 10.10.1.5"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S5")
+
 
 class TestMutationRegressions(unittest.TestCase):
     """Regression class: every disguise family that mutation testing

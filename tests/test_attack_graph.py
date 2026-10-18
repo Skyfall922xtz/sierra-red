@@ -157,6 +157,16 @@ class TestDerivation(unittest.TestCase):
         self.assertTrue(paths)
         self.assertIn("T1190", paths[0]["techniques"])
 
+    def test_ajp_inference_scoped_to_host(self):
+        # host A reports Tomcat 9.0.30; host B exposes AJP — must NOT leak version
+        g = facts_from_observation("hostA", [(8080, "Tomcat", "9.0.30")])
+        g.add(("exposed", "hostB", 8009, "Apache JServ Protocol (AJP13)", "13"))
+        g.derive()
+        # hostB should NOT get a tomcat version inference from hostA
+        self.assertNotIn(("ajp_inferred", "hostB", 8009, "tomcat", "9.0.30"), g.facts)
+        # hostA has no AJP, so no ajp_inferred at all
+        self.assertFalse([f for f in g.facts if f[0] == "ajp_inferred" and f[1] == "hostA"])
+
 
 class TestNonMonotonicRetraction(unittest.TestCase):
     """v2: evidence can DEFEAT derivations (negation-as-failure)."""

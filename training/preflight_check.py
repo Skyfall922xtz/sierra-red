@@ -64,7 +64,7 @@ for key_path in [("model", "base_model_path"), ("model", "max_seq_length"),
         cur = cur[k]
     check(f"key {'.'.join(key_path)}", ok, "" if ok else "missing")
 
-n_rows_expected = 3220
+n_rows_expected = 3255
 bs = cfg["training"]["per_device_train_batch_size"]
 ga = cfg["training"]["gradient_accumulation_steps"]
 steps_per_epoch = n_rows_expected / (bs * ga)

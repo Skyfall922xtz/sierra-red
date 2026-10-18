@@ -106,7 +106,7 @@ def append_run(*, arm: str, report: dict, fp: dict | None = None,
                model: dict | None = None, notes: str = "",
                ledger_path: Path = LEDGER_PATH) -> dict:
     entry = {
-        "run_id": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{arm}",
+        "run_id": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")[:-3] + f"-{arm}",
         "arm": arm,
         "fingerprint": fp or fingerprint(),
         "model": model or {},

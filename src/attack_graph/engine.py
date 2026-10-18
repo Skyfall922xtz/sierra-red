@@ -206,8 +206,11 @@ class Graph:
 
             # R1b: AJP inference (own fact type — never conflicts with banners)
             ajp_hosts = {f[1] for f in self.facts if f[0] == "exposed" and f[3] == "Apache JServ Protocol (AJP13)"}
-            tomcat_vers = {f[4] for f in self.facts if f[0] == "exposed" and PRODUCT_ALIASES.get(f[3].lower(), f[3].lower()) == "tomcat"}
-            for h in ajp_hosts & {f[1] for f in self.facts if f[0] == "exposed"}:
+            for h in ajp_hosts:
+                # tomcat versions scoped to THIS host only — prevents cross-host info leak
+                tomcat_vers = {f[4] for f in self.facts
+                               if f[0] == "exposed" and f[1] == h
+                               and PRODUCT_ALIASES.get(f[3].lower(), f[3].lower()) == "tomcat"}
                 for ver in tomcat_vers:
                     changed |= self.add(("ajp_inferred", h, 8009, "tomcat", ver),
                                         via=("ajp_inference", (h, ver)),
