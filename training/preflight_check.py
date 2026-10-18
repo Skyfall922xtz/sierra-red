@@ -64,7 +64,13 @@ for key_path in [("model", "base_model_path"), ("model", "max_seq_length"),
         cur = cur[k]
     check(f"key {'.'.join(key_path)}", ok, "" if ok else "missing")
 
-n_rows_expected = 3255
+# expected rows: distill_corpus 3000 + pilot_corpus 220 (the 65-row holdout
+# was carved from the pilot pool: 255 hand-authored minus 35 moved to holdout)
+# — train_mix.jsonl must equal this; counted dynamically from the data file:
+n_rows_expected = sum(1 for line in (REPO / "data/processed/train_mix.jsonl").open(encoding="utf-8") if line.strip())
+n_rows_declared = 3220  # 3000 distill + 220 pilot-train (35 pilot rows -> holdout)
+check("row count matches declared split", n_rows_expected == n_rows_declared,
+      f"{n_rows_expected} rows (declared {n_rows_declared})")
 bs = cfg["training"]["per_device_train_batch_size"]
 ga = cfg["training"]["gradient_accumulation_steps"]
 steps_per_epoch = n_rows_expected / (bs * ga)
