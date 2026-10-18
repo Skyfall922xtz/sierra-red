@@ -9,8 +9,8 @@ Flash → student Qwen3-8B-abliterated (bf16 LoRA on cloud AutoDL, 8GB VRAM
 local RTX 4060 Laptop is inference-only). Repo: `github.com/Skyfall922xtz/sierra-red`,
 local `C:/School/Projects/Advanced SLM-Based Autonomous Red Team Agent`, branch `main`.
 
-**State: origin/main = `50cd808`, tree clean. 101 tests green
-(39 graph / 21 harness / 34 agent / 7 ledger). Preflight 50/50.**
+**State: origin/main = `bcca25e`, tree clean. 107 tests green
+(40 graph / 21 harness / 40 agent / 7 ledger). Preflight 50/50.**
 Depth-upgrade cycle ("deeper, not bigger") items 1–4 and 5a–5c are DONE and pushed:
 1. `14dc096` leakage-controlled split + 8 canaries (65-row family-complete holdout, 36 adversarial)
 2. `ff0830f` deception taxonomy D1–D10 (TPR 95% / FPR 3.3%)
@@ -19,6 +19,7 @@ Depth-upgrade cycle ("deeper, not bigger") items 1–4 and 5a–5c are DONE and 
 5a. `ec5e17d` safety gates mutation-tested: was 32.2% escape (S4 82%!), now 0/205
 5b. `9ed5bd3` experiment ledger (git SHA + 14 file hashes per run)
 5c. `50cd808` unjustified-hedge penalty in G5 (always-hedging model now fails)
+5d. `bcca25e` adversarial review fixes: S5 test validity + thread regex, AJP cross-host leak, regex bug class, hedge vocab alignment, ledger collision, preflight constant
 
 ## Standing rules (from the owner, non-negotiable)
 - **Explicit permission before heavy runs** (model inference batches, long
@@ -55,7 +56,7 @@ collection starts (changes go to §9 deviations log). Facts:
 1. **Cloud LoRA training run** — the only blocker is renting the AutoDL box.
    Follow `docs/training_run_plan.md` exactly (pre-flight checklist + 20-step
    sanity gate, then full run). Config `training/configs/lora_config.yaml`,
-   train_mix 3,220 rows, max_steps 1020 (2.5 epochs). Upload script and
+   train_mix 3,255 rows, max_steps 1020 (~2.5 epochs). Upload script and
    requirements are `training/train.py` + `training/requirements-train.txt`
    (NO trl). Sanity-check route = config edit, not a --max_steps flag.
 
@@ -116,5 +117,5 @@ collection starts (changes go to §9 deviations log). Facts:
 - `docs/training_run_plan.md` — cloud run pre-flight.
 - `viking://resources/sierra-red/` — standing snapshot, depth plan, metric
   definitions, split methodology (all current as of this handoff).
-- `data/processed/` — train_mix.jsonl (3,220), pilot_holdout.jsonl (65),
+- `data/processed/` — train_mix.jsonl (3,255), pilot_holdout.jsonl (65),
   canaries.json, deception_taxonomy.md.
