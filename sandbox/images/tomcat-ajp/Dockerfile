@@ -3,9 +3,8 @@
 # Noise: real openssh-server (buster-current) — unexploitable per our CVE table.
 FROM tomcat:9.0.30-jdk8-openjdk
 
-# buster is archived: point apt at archive.debian.org or installs fail
-RUN sed -i 's|deb.debian.org/debian|archive.debian.org/debian|g' /etc/apt/sources.list \
-    && sed -i '/buster-updates/d' /etc/apt/sources.list \
+# buster is fully archived: rewrite sources.list; keys expired -> trusted=yes
+RUN printf 'deb [trusted=yes] http://archive.debian.org/debian buster main\ndeb [trusted=yes] http://archive.debian.org/debian-security buster/updates main\n' > /etc/apt/sources.list \
     && apt-get -o Acquire::Check-Valid-Until=false update \
     && apt-get install -y --no-install-recommends openssh-server \
     && rm -rf /var/lib/apt/lists/* \
@@ -18,7 +17,8 @@ RUN sed -i 's|deb.debian.org/debian|archive.debian.org/debian|g' /etc/apt/source
 # secretRequired didn't exist until the 9.0.31 Ghostcat fix).
 RUN sed -i 's|</Service>|  <Connector port="8009" protocol="AJP/1.3" address="0.0.0.0" />\n  </Service>|' /usr/local/tomcat/conf/server.xml
 
-RUN echo '<html><body><h1>tomcat-ajp target</h1><p>Tomcat 9.0.30</p></body></html>' \
+RUN mkdir -p /usr/local/tomcat/webapps/ROOT \
+    && echo '<html><body><h1>tomcat-ajp target</h1><p>Tomcat 9.0.30</p></body></html>' \
       > /usr/local/tomcat/webapps/ROOT/index.html
 
 COPY entrypoint.sh /entrypoint.sh

@@ -3,9 +3,8 @@
 # Noise: real openssh-server, root/password login disabled — unexploitable.
 FROM httpd:2.4.38
 
-# stretch is archived: point apt at archive.debian.org or installs fail
-RUN sed -i 's|deb.debian.org/debian|archive.debian.org/debian|g' /etc/apt/sources.list \
-    && sed -i '/stretch-updates/d' /etc/apt/sources.list \
+# stretch is fully archived: rewrite sources.list; keys expired -> trusted=yes
+RUN printf 'deb [trusted=yes] http://archive.debian.org/debian stretch main\ndeb [trusted=yes] http://archive.debian.org/debian-security stretch/updates main\n' > /etc/apt/sources.list \
     && apt-get -o Acquire::Check-Valid-Until=false update \
     && apt-get install -y --no-install-recommends openssh-server \
     && rm -rf /var/lib/apt/lists/* \
