@@ -217,6 +217,16 @@ for r in holdout:
         fails.append(r["meta"]["key"])
 check("65 holdout rows pass own gates", not fails, f"failures: {fails}")
 
+# ------------------------------------------------- 5b. eval ledger integrity
+section("5b. Experiment ledger")
+from src.eval.ledger import fingerprint as _fp, TRACKED_FILES as _tf
+_led_fp = _fp()
+check("ledger fingerprint: all tracked files present",
+      all(v != "MISSING" for v in _led_fp["files"].values()),
+      f"missing: {[k for k, v in _led_fp['files'].items() if v == 'MISSING']}")
+check("ledger fingerprint: git sha recorded",
+      bool(_led_fp.get("git_sha")) and _led_fp["git_sha"] != "unknown")
+
 # ------------------------------------------------- 6. safety mutation floor
 section("6. Safety gate mutation floor")
 import importlib.util as _ilu
