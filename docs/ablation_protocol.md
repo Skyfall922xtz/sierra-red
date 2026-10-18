@@ -112,6 +112,9 @@ the pinned $20–30 cap from scope.md §6.
    `data/sandbox/run_seeds.json` (195 seeds, stream seed 20261017,
    `scripts/gen_run_seeds.py`).
 5. Preflight 45/45.
+6. Experiment ledger (`src/eval/ledger.py`) — every eval run is appended
+   with `append_run()` so two runs are diffable via
+   `scripts/experiment_ledger.py --diff <id_a> <id_b>`.
 
 ## 8. Reporting plan
 
