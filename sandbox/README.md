@@ -38,6 +38,22 @@ Verify: `docker compose ps` then from Parrot: `nmap -sV 172.30.0.0/24`.
 First build takes ~10–15 min (Samba 4.5.9 compiles from source; everything
 else is a config layer on official images). Cached after that.
 
+## Windows-host reachability (WSL2 backend)
+
+The Windows host cannot reach container IPs by default (WSL2 NAT + Docker
+Desktop's DOCKER-USER catch-all REJECT). Fix — one script, re-run after every
+WSL restart:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File sandbox\wsl-lab-netfix.ps1
+```
+
+It (1) inserts an ACCEPT rule at the top of dockerd's DOCKER-USER chain
+(inside dockerd's network namespace — Docker Desktop hides its firewall from
+the main VM netns, hence the nsenter), (2) adds the Windows route
+172.30.0.0/24 → the WSL VM's eth0 IP (route add self-elevates via UAC),
+(3) verifies by fetching the honeypot's robots.txt from the host.
+
 ## Exploitability smoke checks (post bring-up) — VERIFIED 2026-10-18
 
 ```bash
