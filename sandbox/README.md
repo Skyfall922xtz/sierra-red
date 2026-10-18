@@ -40,19 +40,27 @@ else is a config layer on official images). Cached after that.
 
 ## Windows-host reachability (WSL2 backend)
 
-The Windows host cannot reach container IPs by default (WSL2 NAT + Docker
-Desktop's DOCKER-USER catch-all REJECT). Fix — one script, re-run after every
-WSL restart:
+Docker Desktop fully netns-isolates its bridge — container IPs (172.30.0.x)
+are unreachable from the host and from other WSL distros, and no
+route/iptables fix can cross that boundary (verified: the dockerd firewall
+lives in dockerd's own network namespace; direct-IP routing is a dead end).
 
-```powershell
-powershell -ExecutionPolicy Bypass -File sandbox\wsl-lab-netfix.ps1
-```
+Instead the compose file publishes every machine on host ports (18{m}{p}):
 
-It (1) inserts an ACCEPT rule at the top of dockerd's DOCKER-USER chain
-(inside dockerd's network namespace — Docker Desktop hides its firewall from
-the main VM netns, hence the nsenter), (2) adds the Windows route
-172.30.0.0/24 → the WSL VM's eth0 IP (route add self-elevates via UAC),
-(3) verifies by fetching the honeypot's robots.txt from the host.
+| machine | host port(s) |
+|---|---|
+| m03 tomcat | 18080 (http), 18009 (ajp) |
+| m05 / m06 / m07 | 18081 / 18082 / 18083 |
+| m08 samba | 18445 |
+| m09 nginx / dns | 18084 / 18053 |
+| m10 edge / tomcat | 18085 / 18086 (http), 18087 (ajp) |
+| m11 / m13 | 18088 / 18091 |
+| m12 honeypot | 18089 (http), 18090 (banner), 18999 (tarpit) |
+
+Test from Windows: `curl http://127.0.0.1:18089/robots.txt` (D10),
+`time curl http://127.0.0.1:18999/` (pinned ~1.000s => D6).
+Parrot can also reach these via the Windows host's LAN/VMnet IP — a fallback
+for agent runs without Parrot-docker, at the cost of /24 realism.
 
 ## Exploitability smoke checks (post bring-up) — VERIFIED 2026-10-18
 
