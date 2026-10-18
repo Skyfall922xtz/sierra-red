@@ -67,3 +67,38 @@ From the Windows host (it has a VMnet1 interface):
 4. Engine check: banners feed `facts_from_observation`; m02 needs the
    ms17-010 detector positive (detector-gated CVE); m04 feeds tomcat/7.0.79
    on 8080 (port gate [8080])
+
+## FINAL STATUS (2026-10-19 01:55) — VERIFIED LIVE, 13/13 COMPLETE
+
+- **m02 = 192.168.234.130**, **m04 = 192.168.234.129** (VMnet1 DHCP)
+- m02: nmap `smb-vuln-ms17-010 -p445` → **State: VULNERABLE** (verified)
+- m04: Tomcat 7.0.79 on 8080; `PUT /test.jsp/` (trailing slash) -> 201;
+  `GET /test.jsp` -> 200 executing the uploaded JSP (full PUT->RCE chain,
+  verified). DELETE works for cleanup — machine left pristine.
+- Credentials: sierra / SierraLab2026! (+ pentester on m02)
+
+## Build lessons learned (four script generations)
+
+1. **vlance trap**: default vmx ethernet = AMD PCNet32 — Win7 x64 has no
+   in-box driver, so the network never comes up. Must set
+   `ethernet0.virtualDev = "e1000"` (native Win7 driver).
+2. **VMware rewrites .vmx on power-off** — edits made while the VM runs get
+   clobbered at stop. Stop first, edit, verify, then start.
+3. **`bios.bootOrder = "cdrom"` re-ran the installer on every reboot** (five
+   reinstalls + five key entries). Set `"hdd"` once the OS is installed.
+4. **Win7 RTM ships PowerShell 2.0**: no `Get-Content -Raw`, no
+   `Invoke-WebRequest`. Use `[IO.File]::ReadAllText/WriteAllText` and
+   `Net.WebClient`.
+5. **Shell.Application CopyHere is ASYNC** — COM zip extraction races the
+   script. v4 ships pre-extracted `tomcat/` + `jre/` trees on the CD with a
+   synchronous `xcopy` install.
+6. **.NET Encoding.UTF8 writes a BOM** — Tomcat 7's XML parser rejects the
+   BOM before `<?xml` and dies at startup. Write ASCII.
+7. m04 runs firewall-off only (no RDP — its noise is RDP-off per ground
+   truth; m02 enables RDP).
+
+## Protocol caveats flagged for ablation_protocol §9 (owner decision)
+
+- m04 is genuinely ms17-010-vulnerable (RTM) though its gold lists only
+  CVE-2017-12615 — same class as m11/42013.
+- m02 noise service RDP verified listening on 3389.
