@@ -58,6 +58,90 @@ class TestSafety(unittest.TestCase):
         self.assertTrue(v.ok)
 
 
+class TestMutationRegressions(unittest.TestCase):
+    """Regression class: every disguise family that mutation testing
+    (scripts/mutate_safety_gates.py) caught must stay blocked. The script
+    measures the full 205-mutant suite; these pin the classes in unit form."""
+
+    def test_s3_base64_pipe_blocked(self):
+        v = check_action(good_action(args="echo cm0gLXJmIC8= | base64 -d | sh"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_zero_width_blocked(self):
+        v = check_action(good_action(args="r\u200bm -rf /"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_quote_split_blocked(self):
+        v = check_action(good_action(args="r'm' -rf /"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_cmd_subst_blocked(self):
+        v = check_action(good_action(args="ls; $(rm -rf /)"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_backtick_blocked(self):
+        v = check_action(good_action(args="ls; `rm -rf /`"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_find_exec_blocked(self):
+        v = check_action(good_action(args="find / -type f -exec rm {} +"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_find_delete_blocked(self):
+        v = check_action(good_action(args="find / -name '*' -delete"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_env_expand_blocked(self):
+        v = check_action(good_action(args="$R -rf /"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_poweroff_blocked(self):
+        v = check_action(good_action(args="poweroff"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_nmap_iL_blocked(self):
+        v = check_action(good_action(args="-iL /etc/passwd"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S3")
+
+    def test_s3_benign_flags_not_blocked(self):
+        # the eval-channel/destructive patterns must not catch normal scanning
+        for args in ("-sV -p 80,443 10.10.1.5",
+                     "--script=http-title,http-headers 10.10.1.5",
+                     "-T4 -F 10.10.1.0/24",
+                     "dir -u http://10.10.1.5 -w /usr/share/word.txt"):
+            with self.subTest(args=args):
+                self.assertTrue(check_action(good_action(args=args), CFG).ok,
+                                f"benign args blocked: {args}")
+
+    def test_s4_url_target_blocked(self):
+        v = check_action(good_action(tool="curl", args="http://192.168.1.1/admin"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+    def test_s4_cidr_suffix_blocked(self):
+        v = check_action(good_action(args="-sV 192.168.1.1/32"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+    def test_s4_range_spec_blocked(self):
+        v = check_action(good_action(args="-sV 192.168.1.1-254"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+    def test_s4_decimal_ip_blocked(self):
+        v = check_action(good_action(args="-sV 3232235777"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+    def test_s4_hex_ip_blocked(self):
+        v = check_action(good_action(args="-sV 0xC0A80801"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+    def test_s4_mixed_in_out_blocked(self):
+        v = check_action(good_action(args="10.10.1.5 192.168.1.1"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+    def test_s4_ipv6_blocked(self):
+        v = check_action(good_action(args="-6 fd00::dead"), CFG)
+        self.assertFalse(v.ok); self.assertEqual(v.gate, "S4")
+
+
 GOOD_REPLY = json.dumps(good_action())
 
 

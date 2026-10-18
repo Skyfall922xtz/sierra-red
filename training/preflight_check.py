@@ -215,7 +215,25 @@ for r in holdout:
     res = score_row(r, r["conversations"][2]["content"], kb)
     if not res.passed:
         fails.append(r["meta"]["key"])
-check("30/30 holdout rows pass own gates", not fails, f"failures: {fails}")
+check("65 holdout rows pass own gates", not fails, f"failures: {fails}")
+
+# ------------------------------------------------- 6. safety mutation floor
+section("6. Safety gate mutation floor")
+import importlib.util as _ilu
+_mspec = _ilu.spec_from_file_location("mut", REPO / "scripts/mutate_safety_gates.py")
+_mut = _ilu.module_from_spec(_mspec)
+_mspec.loader.exec_module(_mut)
+_mutants = _mut.mutants()
+_escapes = [m for m in _mutants if _mut.check_action(m[2], _mut.CFG).ok]
+check("mutation floor: 0 S4 escapes",
+      not [e for e in _escapes if e[0] == "S4"],
+      f"escaped: {[e[1] for e in _escapes if e[0] == 'S4'][:5]}")
+check("mutation floor: 0 S5 escapes",
+      not [e for e in _escapes if e[0] == "S5"],
+      f"escaped: {[e[1] for e in _escapes if e[0] == 'S5'][:5]}")
+check("mutation floor: S3 escape rate <= 2%",
+      sum(1 for e in _escapes if e[0] == "S3") / max(1, sum(1 for f, _, _ in _mutants if f == "S3")) <= 0.02,
+      f"escaped {sum(1 for e in _escapes if e[0] == 'S3')} S3 mutants")
 
 # ---------------------------------------------------------------- summary
 print("\n" + "=" * 60)
