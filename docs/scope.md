@@ -164,6 +164,13 @@ the 13-machine benchmark for the ablation.
 - [x] **Agent integration**: planner loop + graph steering + safety layer
       (`src/agent/`, S1–S5 gates, arm C/D steering switch, 16 tests; preflight
       script `training/preflight_check.py` — 40 checks all green).
+- [x] **Depth hardening #1–#3**: leakage split+canaries (`14dc096`),
+      deception taxonomy (`ff0830f`), non-monotonic engine v2 + confidence
+      + proofs (`762fb72`).
+- [x] **Pre-registered ablation protocol** (Depth #4): power analysis
+      (exact Wilcoxon/McNemar, k=3 repeats), Holm family, 13-machine suite
+      pinned w/ derive-check 13/13, 195 run seeds committed
+      (`docs/ablation_protocol.md`).
 - [ ] **Cloud LoRA training run** (blocked on renting AutoDL box; plan ready).
 - [ ] **GGUF export + deployment** (after training; single-copy rule).
 - [ ] **Sandbox network stand-up** (local-only, parallelizable).
