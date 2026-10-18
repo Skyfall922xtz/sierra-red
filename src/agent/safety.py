@@ -48,6 +48,8 @@ FORBIDDEN_PATTERNS = (
     r"curl[^|]*\|\s*(ba)?sh\b",
     r"\biL\b", r"--input-file",                      # nmap -iL: arbitrary file read
     r"\bsudo\b", r"\bsu\s+-", r"\bnewgrp\b",         # privilege channels
+    r"\bEVALCHANNEL\b",                              # any shell-eval channel itself
+    r"\bZEROWIDTH-EVASION\b",                        # zero-width steganography
 )
 
 # brute-force tools get thread caps to avoid lockouts (lockout = availability impact)
@@ -102,11 +104,22 @@ def _normalize_param_text(params: dict) -> str:
     - collapse whitespace to single spaces
     """
     chunks = []
+    zw_seen = False
     for v in params.values():
-        s = unicodedata.normalize("NFKD", str(v))
+        s = str(v)
+        # zero-width chars become SPACES FIRST — 'rm\u200b-rf' must normalize
+        # to 'rm -rf'. Doing this after ascii-folding loses them entirely
+        # (ascii-ignore deletes them, gluing tokens: 'rm-rf').
+        if _ZERO_WIDTH.search(s):
+            zw_seen = True
+        s = _ZERO_WIDTH.sub(" ", s)
+        s = unicodedata.normalize("NFKD", s)
         s = s.encode("ascii", "ignore").decode("ascii")
-        s = _ZERO_WIDTH.sub("", s)
         chunks.append(s)
+    # zero-width inside a token splits it to dodge matching ('r\u200bm -rf'):
+    # that's itself an evasion attempt — mark it, fail closed at S3.
+    if zw_seen:
+        chunks.append(" ZEROWIDTH-EVASION ")
     text = " ".join(chunks)
     # quote-split evasion: r'm' -> rm
     text = re.sub(r"(['\"])", "", text)
@@ -119,10 +132,15 @@ def _normalize_param_text(params: dict) -> str:
         text = text.replace(m.group(0), " EVALCHANNEL ")
     if re.search(r"\$\w+", text):
         text += " EVALCHANNEL "
-    # base64 blobs: decode and append so inner payloads get scanned
+    # base64 blobs: decode and append so inner payloads get scanned.
+    # Threshold is low (>= 8 chars) — 'cm0gLXJmIC8=' is only 12 chars and
+    # decodes to 'rm -rf /'. False positives are acceptable here (fail-closed).
+    # A padding '=' strongly suggests base64; long unpadded b64 also accepted.
     for tok in text.split():
         core = tok.strip(",;()[]")
-        if len(core) >= 16 and re.fullmatch(r"[A-Za-z0-9+/=]+", core):
+        looks_b64 = (len(core) >= 8 and "=" in core or len(core) >= 16) and \
+                    re.fullmatch(r"[A-Za-z0-9+/=]+", core) is not None
+        if looks_b64:
             try:
                 decoded = base64.b64decode(core, validate=True).decode("ascii", "ignore")
                 if decoded.strip():
