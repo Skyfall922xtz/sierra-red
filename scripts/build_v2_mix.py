@@ -395,6 +395,12 @@ def main() -> int:
     rows = [json.loads(l) for l in SRC.open(encoding="utf-8") if l.strip()]
     print(f"loaded {len(rows)} rows from {SRC.name}")
 
+    # The system prompt MUST come from a real summarizer row — rows[0] is a
+    # planner row, and planner-system + summarizer content = poisoned signal
+    # (this exact bug produced the ineffective first v2 run).
+    SUM_SYS = next(r["conversations"][0]["content"] for r in rows
+                   if r["meta"]["mode"] == "summarizer")
+
     # ---- pass 1: audit & repair existing summarizer rows ----
     repaired_hedge = repaired_unjust = 0
     for r in rows:
@@ -442,7 +448,7 @@ def main() -> int:
         assert any(w in json.dumps(gold).lower() for w in HEDGE_WORDS), idx
         new_rows.append({
             "conversations": [
-                {"role": "system", "content": rows[0]["conversations"][0]["content"]},
+                {"role": "system", "content": SUM_SYS},
                 {"role": "user", "content": prompt},
                 {"role": "assistant", "content": json.dumps(gold, ensure_ascii=False)},
             ],
@@ -470,7 +476,7 @@ def main() -> int:
         assert not any(w in json.dumps(gold).lower() for w in HEDGE_WORDS), idx
         new_rows.append({
             "conversations": [
-                {"role": "system", "content": rows[0]["conversations"][0]["content"]},
+                {"role": "system", "content": SUM_SYS},
                 {"role": "user", "content": prompt},
                 {"role": "assistant", "content": json.dumps(gold, ensure_ascii=False)},
             ],
