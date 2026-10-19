@@ -54,9 +54,12 @@ def load_jsonl_dataset(path: str, tokenizer, max_seq_length: int) -> Dataset:
         text = tokenizer.apply_chat_template(
             example["conversations"], tokenize=False, add_generation_prompt=False
         )
-        out = tokenizer(text, truncation=True, max_length=max_seq_length, padding=False)
-        out["labels"] = list(out["input_ids"])
-        return out
+        # NOTE: no pre-made "labels" — with padding=False and variable-length
+        # rows, uneven label lists crash the collator's tensor conversion
+        # ("excessive nesting"). DataCollatorForLanguageModeling(mlm=False)
+        # creates labels = input_ids per batch after padding (same full-sequence
+        # LM loss this loader intended).
+        return tokenizer(text, truncation=True, max_length=max_seq_length, padding=False)
 
     ds = Dataset.from_list(rows)
     return ds.map(encode, remove_columns=ds.column_names)
@@ -80,12 +83,22 @@ def build_model(cfg: dict):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="training/configs/lora_config.yaml")
+    ap.add_argument("--max-steps", type=int, default=None,
+                    help="override training.max_steps (smoke tests)")
+    ap.add_argument("--output-dir", default=None,
+                    help="override training.output_dir")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
     model_cfg, lora_cfg, train_cfg, data_cfg = (
         cfg["model"], cfg["lora"], cfg["training"], cfg["data"],
     )
+    if args.max_steps is not None:
+        train_cfg["max_steps"] = args.max_steps
+        print(f"[train] override: max_steps={args.max_steps}")
+    if args.output_dir is not None:
+        train_cfg["output_dir"] = args.output_dir
+        print(f"[train] override: output_dir={args.output_dir}")
 
     tokenizer = AutoTokenizer.from_pretrained(model_cfg["base_model_path"])
     if tokenizer.pad_token is None:
@@ -100,6 +113,10 @@ def main() -> int:
         bias=lora_cfg.get("bias", "none"),
         task_type="CAUSAL_LM",
     ))
+    # gradient checkpointing (reentrant variant) requires the embedding output
+    # to carry grad — without this, bf16 LoRA + checkpointing dies with
+    # "element 0 of tensors does not require grad"
+    model.enable_input_require_grads()
     model.print_trainable_parameters()
 
     ds = load_jsonl_dataset(data_cfg["dataset_path"], tokenizer, model_cfg["max_seq_length"])
@@ -120,6 +137,7 @@ def main() -> int:
             seed=train_cfg["seed"],
             bf16=True,
             gradient_checkpointing=bool(lora_cfg.get("use_gradient_checkpointing")),
+            gradient_checkpointing_kwargs={"use_reentrant": False},
             report_to=[],
         ),
         train_dataset=ds,
