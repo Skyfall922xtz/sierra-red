@@ -332,5 +332,7 @@ if __name__ == "__main__":
         if args.save_outputs:
             Path(args.save_outputs).write_text(json.dumps(outputs, indent=2), encoding="utf-8")
     rows = [json.loads(l) for l in open(args.holdout, encoding="utf-8")]
+    if args.max_rows:
+        rows = rows[:args.max_rows]  # score only the rows that were actually run
     report = score_holdout(rows, outputs, kb)
     print(format_report(report))

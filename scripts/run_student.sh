@@ -57,5 +57,4 @@ exec "$LLAMA_SERVER" \
   -c 8192 \
   -ctk q8_0 -ctv q8_0 \
   --jinja \
-  --reasoning-budget 0 \
-  --name sierra-student
+  --reasoning-budget 0
