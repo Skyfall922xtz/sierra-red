@@ -15,9 +15,10 @@ set -euo pipefail
 
 PORT="${1:-8090}"
 
-# Distilled student (training night 2026-10-20): merged + Q4_K_M, 4.68GB.
+# Distilled student v3 (2026-10-21): merged + Q4_K_M, 4.68GB.
+# 63/65 holdout pass (96.9%), traps 25-26/27, G1-G4 ~100%. Supersedes v1/v2.
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DISTILLED="$REPO_ROOT/data/models/sierra_red_student-Q4_K_M.gguf"
+DISTILLED="$REPO_ROOT/data/models/sierra_red_student_v3-Q4_K_M.gguf"
 
 # Pre-distillation BASE: content-addressed ollama blob for
 # mlabonne/Qwen3-8B-abliterated Q4_K_M (sha256 verified at download time).
