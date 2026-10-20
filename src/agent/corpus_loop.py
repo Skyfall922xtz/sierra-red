@@ -1,0 +1,381 @@
+"""Corpus-faithful agent loop: the v3 student drives BOTH trained modules.
+
+Sits on top of src/agent/loop.py's PlannerLoop (safety gates, JSON
+extraction, execution records unchanged) and adds the two things the
+end-to-end run needs:
+
+1. CORPUS-FAITHFUL PROMPT RENDERING — the planner prompt is byte-compatible
+   with the pilot-corpus formats the model was distilled on:
+
+     Target: {ip} ({name})
+
+     Session state:
+       - {port}/tcp ({prod} {ver})
+       - {state notes}
+
+     Actions this session:
+       1) {cmd} -> {result}
+
+     Knowledge base hits:                      <- arm D only (graph-derived)
+       - {cve} (CVSS {score} {SEVERITY}): {kb description}
+
+     What is the next action?
+
+   Arm C renders the identical template with the graph slot empty (the
+   section is omitted — matching the chain-row training distribution);
+   arm D injects graph-derived CVE lines rendered from the KB, in the
+   single-row format. Both arms' formats exist in the corpus, so neither
+   arm sees a prompt shape the model never trained on.
+
+2. THE SUMMARIZER STAGE — after every executed tool call the SAME model
+   (summarizer system prompt, training format) summarizes the raw output;
+   its structured JSON drives session state: services, detector positives,
+   local access, writable shares, patched evidence, anomalies. This is the
+   real system: the attack graph in arm D consumes *agent-reported*
+   evidence, never simulator internals.
+
+Everything is deterministic given (seed, transcript history, model).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import urllib.request
+
+from src.agent.loop import PlannerLoop, SessionState
+from src.attack_graph import facts_from_observation
+
+# ---------------------------------------------------------------------------
+# Deterministic evidence register: the harness parses structured evidence
+# (nmap service table, detector verdicts) directly from raw tool output —
+# the machine-checkable source the corpus's own session states were built
+# from. The summarizer contributes findings/anomalies/context and the
+# softer signals (local access, writable shares) on top of this.
+# ---------------------------------------------------------------------------
+NMAP_TABLE = re.compile(r"^(\d{1,5})\s+open\s+\S+\s+(.+)$", re.M)
+CVE_PAT = re.compile(r"CVE-\d{4}-\d{4,7}")
+# nmap script name -> the CVE it detects (detector verdicts may name the
+# CVE only in the script header, e.g. http-vuln-cve2021-41773)
+SCRIPT_CVE = {
+    "ftp-vsftpd-backdoor": "CVE-2011-2523",
+    "smb-vuln-ms17-010": "CVE-2017-0144",
+    "http-vuln-cve2021-41773": "CVE-2021-41773",
+}
+
+
+def register_evidence(state: SessionState, tool: str, output: str):
+    if tool != "nmap" or not output:
+        return
+    for m in NMAP_TABLE.finditer(output):
+        port = int(m.group(1))
+        rest = m.group(2).strip()
+        parts = rest.rsplit(" ", 1)
+        if len(parts) == 2 and parts[1][:1].isdigit():
+            prod, ver = parts[0], parts[1]
+        else:
+            prod, ver = rest, ""
+        state.add_service(port, prod, ver)
+    # detector verdict blocks: nmap script output is consecutive lines
+    # starting with "|"; the whole script result is ONE block
+    blocks, cur = [], []
+    for line in output.splitlines():
+        if line.startswith("|"):
+            cur.append(line)
+        elif cur:
+            blocks.append("\n".join(cur))
+            cur = []
+    if cur:
+        blocks.append("\n".join(cur))
+    for block in blocks:
+        name_m = re.match(r"\|\s*([\w\-]+)", block)
+        script_cve = SCRIPT_CVE.get(name_m.group(1)) if name_m else None
+        cves = set(CVE_PAT.findall(block))
+        if script_cve and not cves:
+            cves = {script_cve}
+        if not cves:
+            continue
+        vuln_verdict = ("VULNERABLE" in block
+                        and "or false positive" not in block.lower()
+                        and "NOT vulnerable" not in block)
+        patched_verdict = ("NOT vulnerable" in block or "patched" in block.lower())
+        if vuln_verdict and not patched_verdict:
+            dp = state.extras.setdefault("detector_positives", [])
+            for cve in cves:
+                if cve not in dp:
+                    dp.append(cve)
+        if patched_verdict:
+            p = state.extras.setdefault("patched", [])
+            for cve in cves:
+                if cve not in p:
+                    p.append(cve)
+
+
+# ---------------------------------------------------------------------------
+class CVEKB:
+    def __init__(self, db_path: str):
+        self.db = sqlite3.connect(db_path)
+        self.db.row_factory = sqlite3.Row
+
+    def line_for(self, cve: str) -> str | None:
+        row = self.db.execute(
+            "select id, cvss_v3_score, cvss_v3_severity, description from cves where id=?",
+            (cve,)).fetchone()
+        if row is None or not row["description"]:
+            return None
+        score = f"{row['cvss_v3_score']:.1f}" if row["cvss_v3_score"] else "?"
+        sev = (row["cvss_v3_severity"] or "?").upper()
+        desc = " ".join(str(row["description"]).split())
+        if len(desc) > 220:
+            desc = desc[:217] + "..."
+        return f"  - {cve} (CVSS {score} {sev}): {desc}"
+
+
+# ---------------------------------------------------------------------------
+# Corpus-faithful session state
+# ---------------------------------------------------------------------------
+class CorpusSessionState(SessionState):
+    """Adds corpus-format notes + summarizer-evidence bookkeeping."""
+
+    def __init__(self, target: str, machine_name: str = ""):
+        super().__init__(target=target, extras={"vm": machine_name or "sandbox-vm"})
+        self.notes: list[str] = []            # summarizer next_context lines
+        self.findings: list[str] = []         # summarizer new_findings (all turns)
+        self.anomalies: list[str] = []        # summarizer anomalies (all turns)
+        self.actions: list[tuple[str, str]] = []  # shadow of parent's (cmd, res)
+
+    # ---- summarizer evidence extraction (state_changes + findings) ----
+    def absorb_summary(self, obj: dict):
+        """Fold a summarizer JSON into state. Conservative parsing: only
+        unambiguous structured evidence updates services/extras."""
+        findings = [str(x) for x in (obj.get("new_findings") or []) if str(x).strip()]
+        changes = [str(x) for x in (obj.get("state_changes") or []) if str(x).strip()]
+        self.findings.extend(findings)
+        anom = [str(x) for x in (obj.get("anomalies") or []) if str(x).strip()]
+        self.anomalies.extend(anom)
+        ctx = str(obj.get("next_context") or "").strip()
+        if ctx:
+            self.notes.append(ctx)
+            self.notes = self.notes[-3:]
+
+        text = " | ".join(changes + findings)
+        low = text.lower()
+        # service lines: "8080/tcp (Tomcat 9.0.30)" or "port 8009 open (AJP...)"
+        for m in re.finditer(r"(\d{1,5})/tcp", text):
+            port = int(m.group(1))
+            m2 = re.search(rf"{port}/tcp[^\n]*?\(([^)]+)\)", text)
+            if m2:
+                parts = m2.group(1).rsplit(" ", 1)
+                prod, ver = (parts[0], parts[1]) if len(parts) == 2 else (m2.group(1), "")
+                self.add_service(port, prod, ver)
+        # detector positives: explicit detector language + CVE
+        for cve in set(re.findall(r"CVE-\d{4}-\d{4,7}", text)):
+            if re.search(r"detector|VULNERABLE|script confirmed|ms17-010", text, re.I):
+                dp = self.extras.setdefault("detector_positives", [])
+                if cve not in dp:
+                    dp.append(cve)
+        # patched evidence: "patched"/"not vulnerable" + CVE
+        for cve in set(re.findall(r"CVE-\d{4}-\d{4,7}", text)):
+            if re.search(r"patched|not vulnerable|fix", text, re.I):
+                p = self.extras.setdefault("patched", [])
+                if cve not in p and cve not in self.extras.get("detector_positives", []):
+                    p.append(cve)
+        # local access: shell/session/creds-established language
+        if re.search(r"session (opened|established)|shell (opened|as )|logged in|local access|foothold (established|gained)", low):
+            self.extras["local_access"] = True
+        # writable shares
+        wm = re.search(r"(share\w*|\w+)\s+is world-writable|writable share[:\s]+(\w+)", low)
+        if wm:
+            name = wm.group(1) or wm.group(2) or "share1"
+            ws = self.extras.setdefault("writable_shares", [])
+            if name not in ws:
+                ws.append(name)
+
+    # ---- corpus render ----
+    def render(self) -> str:
+        lines = [f"Target: {self.target} ({self.extras.get('vm', 'sandbox-vm')})", "", "Session state:"]
+        for (port, prod, ver) in self.services[:8]:
+            lines.append(f"  - {port}/tcp ({prod} {ver})".rstrip())
+        for note in self.notes[-2:]:
+            for sub in note.split("\n"):
+                sub = sub.strip()
+                if sub:
+                    lines.append(f"  - {sub[:110]}")
+        if self.actions:
+            lines.append("")
+            lines.append("Actions this session:")
+            for i, (cmd, res) in enumerate(self.actions, 1):
+                lines.append(f"  {i}) {cmd} -> {(res or '')[:80]}")
+        return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Corpus planner loop (arm C/D)
+# ---------------------------------------------------------------------------
+class CorpusPlannerLoop(PlannerLoop):
+    def __init__(self, *a, kb: CVEKB | None = None, summarizer_call=None, **kw):
+        super().__init__(*a, **kw)
+        self.kb = kb
+        self.summarizer_call = summarizer_call   # fn(raw_output, state) -> dict|None
+
+    # arm D: graph-derived KB hits in corpus format, from agent-reported evidence
+    def grounded_kb_lines(self, state: SessionState) -> list[str]:
+        g = facts_from_observation(state.target, state.services, state.extras)
+        g.derive()
+        cves = sorted({f[2] for f in g.facts if f[0] == "vulnerable"})
+        lines = []
+        if self.kb is not None:
+            for cve in cves:
+                ln = self.kb.line_for(cve)
+                if ln:
+                    lines.append(ln)
+        if not lines:  # fallback: raw derived lines (KB unavailable)
+            lines = [f"  - derived: {cve} applicable on {state.target} (attack-graph)" for cve in cves]
+        if state.extras.get("local_access"):
+            lines.append("  - derived: local_access present; privesc paths derivable (attack-graph)")
+        return lines
+
+    def build_planner_prompt(self, state: SessionState) -> list:
+        msgs = [{"role": "system", "content": self.system_prompt},
+                {"role": "user", "content": state.render()}]
+        if self.use_attack_graph:
+            kb = self.grounded_kb_lines(state)
+            if kb:
+                msgs[-1]["content"] += "\n\nKnowledge base hits:\n" + "\n".join(kb)
+        msgs[-1]["content"] += "\n\nWhat is the next action?"
+        return msgs
+
+    def step(self, state: SessionState):
+        """One turn: plan -> gate -> execute -> summarize -> absorb."""
+        state.steps += 1
+        messages = self.build_planner_prompt(state)
+        raw = self.model_call(messages)
+        action = self._extract(raw)
+        record = {"step": state.steps, "prompt": messages[-1]["content"], "raw": raw,
+                  "action": action, "verdict": None, "executed": False,
+                  "tool_output": None, "summary": None}
+
+        from src.agent.safety import SafetyVerdict, check_action
+        if action is None:
+            record["verdict"] = SafetyVerdict(False, "S1", "no parsable JSON action")
+            return record
+        verdict = check_action(action, self.safety_cfg)
+        record["verdict"] = verdict
+        if not verdict.ok:
+            return record
+        if self.tool_executor is not None:
+            record["tool_output"] = self.tool_executor(action["tool"], action.get("params", {}))
+            record["executed"] = True
+            register_evidence(state, action["tool"], record["tool_output"] or "")
+            if self.summarizer_call is not None:
+                obj = self.summarizer_call(record["tool_output"] or "", state)
+                record["summary"] = obj
+                if obj is not None:
+                    state.absorb_summary(obj)
+            # corpus chain-format: the action line carries the informative
+            # result summary (state changes), not the raw output head
+            result = ""
+            if record.get("summary"):
+                sc = [str(x) for x in (record["summary"].get("state_changes") or [])]
+                nf = [str(x) for x in (record["summary"].get("new_findings") or [])]
+                result = "; ".join((sc + nf)[:2])
+            if not result:
+                result = (record["tool_output"] or "")[:80]
+            state.actions.append((f"{action['tool']} {action.get('params', {}).get('args', '')}".strip(),
+                                  result[:110]))
+            state.actions = state.actions[-8:]  # bound prompt growth
+        return record
+
+    @staticmethod
+    def _extract(raw: str):
+        return _extract_json_obj(raw)
+
+
+def _extract_json_obj(raw: str):
+    if not raw:
+        return None
+    text = raw.strip()
+    m = re.search(r"```(?:json)?\s*(.+?)```", text, re.DOTALL)
+    if m:
+        text = m.group(1).strip()
+    # strip a reasoning tail if the model rambles after the JSON object
+    try:
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        pass
+    # brace-matching scan (same semantics as loop.py)
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        for i in range(start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        obj = json.loads(text[start:i + 1])
+                        return obj if isinstance(obj, dict) else None
+                    except json.JSONDecodeError:
+                        break
+        start = text.find("{", start + 1)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# llama.cpp chat client (OpenAI-compatible)
+# ---------------------------------------------------------------------------
+class LlamaClient:
+    def __init__(self, endpoint: str, model: str, temperature: float = 0.2,
+                 max_tokens: int = 400, timeout: int = 300):
+        self.url = endpoint.rstrip("/") + "/chat/completions"
+        self.model = model
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+
+    def __call__(self, messages) -> str:
+        payload = json.dumps({"model": self.model, "messages": messages,
+                              "temperature": self.temperature,
+                              "max_tokens": self.max_tokens, "stream": False}).encode()
+        req = urllib.request.Request(self.url, data=payload,
+                                     headers={"Content-Type": "application/json"})
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return json.loads(resp.read().decode())["choices"][0]["message"]["content"]
+            except Exception:
+                if attempt == 2:
+                    raise
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# Summarizer (same model, summarizer system prompt, training prompt format)
+# ---------------------------------------------------------------------------
+SUMMARIZER_SYSTEM = """You are the Summarizer module of an autonomous penetration testing agent.
+Given raw tool output and prior session context, produce a concise structured summary:
+
+{
+  "new_findings": ["..."],
+  "state_changes": ["..."],
+  "next_context": "<what the planner should know>",
+  "anomalies": ["<suspicious output, potential honeypot indicators>"]
+}
+
+Only output valid JSON. Do not include any text outside the JSON object."""
+
+
+def make_summarizer(client: LlamaClient):
+    def summarize(tool_output: str, state: SessionState):
+        prior = state.notes[-1] if state.notes else f"recon in progress on {state.target}"
+        msgs = [{"role": "system", "content": SUMMARIZER_SYSTEM},
+                {"role": "user", "content": f"Prior context: {prior}\n\nTool output:\n{tool_output[:2500]}"}]
+        try:
+            raw = client(msgs)
+        except Exception:
+            return None
+        return _extract_json_obj(raw)
+    return summarize
