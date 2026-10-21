@@ -155,3 +155,39 @@ graph lines were rendered with the same authority as detector-verified ones.
   re-run (runs_amended/D, same pinned seeds for run-level pairing).
 - Exploratory (reported, no test): hallucination counts, safety-gate
   firings, deception-machine refusals.
+
+### Amendment 2 — 2026-10-21 (after Amendment 1's data, before any k=15 data)
+
+**Motivation (stated before data).** The k=3 per-machine M1 pattern is
+sign-heterogeneous: a few machines show large gains (m01 +10, m04 +8.1,
+m09 +5.1), a few regress (m05 −2.5, m10 −4.8), and seven show structurally
+zero difference. A bootstrap power analysis (`scripts/power_k.py`, 2,000
+sims per k, exact Wilcoxon n=13, α=0.0125) shows the mean-based test has
+power **0.012 at k=5 and 0.001 at k=20** — power *decreases* with k because
+the machine-mean sign pattern becomes deterministic. The mean-effect
+question is therefore structurally unidentifiable at n=13: the
+between-machine SD (~4.5 CVSS pts) caps the 95% CI half-width at ~1.8 pts
+for any k. A larger-k mean test would be a guaranteed null.
+
+**The estimand that CAN be closed.** Stochastic dominance on matched runs:
+does arm D produce strictly higher M1 than arm C more often than lower?
+Bootstrap power for the discordant-pair sign test: **0.80 at k=10, 0.97 at
+k=15, 0.999 at k=20** (observed discordant win ratio ≈ 0.73). Power grows
+with k because discordant pairs accumulate linearly.
+
+**Amendment 2 (frozen):**
+- **k = 15** (r1–r3 retained, r4–r15 new; 312 new runs). Seeds: continuation
+  of the committed stream (20261017) after the original 195 draws —
+  `data/sandbox/run_seeds.json` `k15_extension`, committed before any run.
+- **Primary (H2):** machine-stratified discordant-pair sign test — pooled
+  D>C vs D<C counts over all matched (machine, run) pairs, exact binomial
+  two-sided, α=0.0125. Effect: win ratio with exact 95% CI.
+- **Secondary:** per-machine mean M1 (descriptive precision); terminal
+  McNemar (reported); M4/M5 as before.
+- **Closure criteria (fixed now):** significant → grounding gain confirmed
+  as stochastic dominance, report ratio CI; non-significant → report ratio
+  CI and the (structurally wide) mean CI, and declare the mean-effect
+  question unidentifiable at n=13 as documented above.
+- **Deviation note:** the estimand choice was informed by the k=3 pattern
+  (this is the transparency Amendment 2 exists to provide); the k=15 data
+  does not exist at freeze time and the seed stream is committed.
