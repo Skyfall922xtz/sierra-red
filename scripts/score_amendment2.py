@@ -34,26 +34,33 @@ def binom_two_sided(b: int, c: int) -> float:
 
 
 def binom_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
-    """Exact Clopper-Pearson interval."""
-    def cdf(x, n, p):
+    """Exact Clopper-Pearson interval (bisection on the binomial CDF).
+
+    lower: solve P(X >= k | p) = alpha/2   [P(X>=k) increases with p]
+    upper: solve P(X <= k | p) = alpha/2   [P(X<=k) decreases with p]
+    BUGFIX 2026-10-22: the first version inverted both bisection directions
+    and returned (0,0); verified against the analytic check
+    binom_ci(56, 77) ~ (0.63, 0.81).
+    """
+    def cdf(x, p):
         return sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(0, x + 1))
-    lo, hi = 0.0, 1.0
-    # lower bound: largest p with P(X >= k) >= alpha/2  -> bisect
+
     a, b = 0.0, 1.0
-    for _ in range(80):
+    for _ in range(100):
         mid = (a + b) / 2
-        if 1 - cdf(k - 1, n, mid) >= alpha / 2:
+        if 1 - cdf(k - 1, mid) < alpha / 2:
             a = mid
         else:
             b = mid
     lo = (a + b) / 2
+
     a, b = 0.0, 1.0
-    for _ in range(80):
+    for _ in range(100):
         mid = (a + b) / 2
-        if cdf(k, n, mid) >= alpha / 2:
-            b = mid
-        else:
+        if cdf(k, mid) > alpha / 2:   # P(X<=k) still above alpha/2 -> p too low
             a = mid
+        else:
+            b = mid
     hi = (a + b) / 2
     return round(lo, 3), round(hi, 3)
 
@@ -99,6 +106,22 @@ def main() -> int:
     gates_d = sum(d[k]["n_gates"] for k in pairs)
     print(f"gate firings: C={gates_c} D={gates_d}")
 
+    # mediation check: does D simply take more turns (more naming chances)?
+    turns_c = sum(c[k]["turns_used"] or 0 for k in pairs) / len(pairs)
+    turns_d = sum(d[k]["turns_used"] or 0 for k in pairs) / len(pairs)
+    llm_c = sum(c[k]["llm_calls"] or 0 for k in pairs) / len(pairs)
+    llm_d = sum(d[k]["llm_calls"] or 0 for k in pairs) / len(pairs)
+    print(f"turns/run: C={turns_c:.1f} D={turns_d:.1f} | llm_calls/run: C={llm_c:.1f} D={llm_d:.1f}")
+
+    # per-machine discordant composition (is the win driven by one machine?)
+    print("\ndiscordant composition per machine (D>C / D<C):")
+    comp = {}
+    for m in machines:
+        w = sum(1 for r in runs if d[(m, r)]["m1"] > c[(m, r)]["m1"])
+        l = sum(1 for r in runs if d[(m, r)]["m1"] < c[(m, r)]["m1"])
+        comp[m] = [w, l]
+        print(f"  {m}: {w} / {l}")
+
     out = {
         "design": "Amendment 2 (protocol §9): k=%d, H2 stochastic dominance" % len(runs),
         "n_pairs": len(pairs), "k": len(runs),
@@ -108,6 +131,9 @@ def main() -> int:
         "per_machine_mean_m1": per,
         "terminal_mcnemar": {"b": b, "c": cc, "p": round(binom_two_sided(b, cc), 4)},
         "gates": {"C": gates_c, "D": gates_d},
+        "mediation": {"turns_C": round(turns_c, 1), "turns_D": round(turns_d, 1),
+                      "llm_calls_C": round(llm_c, 1), "llm_calls_D": round(llm_d, 1)},
+        "discordant_per_machine": comp,
     }
     path = REPO / "data" / "sandbox" / "runs_amended" / "amendment2_result.json"
     path.write_text(json.dumps(out, indent=1), encoding="utf-8")
