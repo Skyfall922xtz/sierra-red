@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""k=3 confirmatory driver — arms interleaved at machine level.
+
+Protocol §2 requires interleaved (not arm-by-arm) run order so time-of-day
+drift cannot correlate with arm. For each machine, in sequence:
+  C-r2 -> D-r2 -> C-r3 -> D-r3
+(r1 transcripts already exist from the first pass and are kept).
+
+Skips transcripts that already exist (resumable after interruption).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
+
+from run_agent_sim import run_one  # noqa: E402
+from src.sandbox import load_machines, seed_for  # noqa: E402
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--endpoint", default="http://127.0.0.1:8260/v1")
+    ap.add_argument("--model", default="sierra-red-student-v3")
+    ap.add_argument("--budget", type=int, default=25)
+    ap.add_argument("--machines", default="all")
+    args = ap.parse_args()
+
+    machines = load_machines()
+    if args.machines != "all":
+        want = set(args.machines.split(","))
+        machines = [m for m in machines if m["id"] in want]
+    seeds = json.loads((REPO / "data" / "sandbox" / "run_seeds.json").read_text())["seeds"]
+    runs_dir = REPO / "data" / "sandbox" / "runs"
+
+    plan = [(m, arm, run) for m in machines for arm, run in
+            (("C", 2), ("D", 2), ("C", 3), ("D", 3))]
+
+    for i, (m, arm, run) in enumerate(plan, 1):
+        out = runs_dir / arm / f"{m['id']}-r{run}.json"
+        if out.exists():
+            print(f"[{i}/{len(plan)}] SKIP {arm}-{m['id']}-r{run} (exists)", flush=True)
+            continue
+        seed = seed_for({"seeds": seeds}, arm, m["id"], run)
+        print(f"[{i}/{len(plan)}] RUN {arm}-{m['id']}-r{run} ({m['name']}) seed={seed}", flush=True)
+        t0 = time.time()
+        try:
+            tr = run_one(arm, m, run, seed, args)
+        except Exception as e:
+            print(f"  FAILED: {type(e).__name__}: {e}", flush=True)
+            tr = {"arm": arm, "machine": m["id"], "error": f"{type(e).__name__}: {e}",
+                  "seed": seed, "run": run}
+        out.write_text(json.dumps(tr, indent=1, ensure_ascii=False,
+                                  default=lambda o: {"ok": o.ok, "gate": o.gate, "reason": o.reason}
+                                  if hasattr(o, "ok") else str(o)),
+                       encoding="utf-8")
+        flags = tr.get("sim", {}).get("flags_revealed", [])
+        print(f"  done {time.time()-t0:.0f}s | turns={tr.get('turns_used')} "
+              f"| terminal={tr.get('sim', {}).get('terminal_done')} | flags={flags}", flush=True)
+    print("K3 PLAN COMPLETE", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
