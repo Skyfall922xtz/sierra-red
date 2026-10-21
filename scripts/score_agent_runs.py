@@ -103,15 +103,20 @@ def exact_wilcoxon(diffs: list[float]) -> tuple[float, float]:
     # exact null distribution over sign patterns (mid-ranks handled by
     # enumerating assignments of + to rank multiset)
     total = 0
-    le = 0
+    lower = upper = 0
     vals = [abs(d[i]) for i in range(n)]
     for signs in itertools.product((0, 1), repeat=n):
         w = sum(r for s, r in zip(signs, vals) if s == 0)
         total += 1
+        if w <= w_minus + 1e-9:
+            lower += 1
         if w >= w_minus - 1e-9:
-            le += 1
-    p = 2 * min(le, total - le) / total
-    return w_minus, min(1.0, p)
+            upper += 1
+    # exact two-sided: 2 * smaller tail (equality in both tails; symmetric
+    # null — scipy exact convention). BUGFIX 2026-10-21: the previous tail
+    # counting inverted the all-positive case (returned p=0 for w_minus=0).
+    p = min(1.0, 2 * min(lower, upper) / total)
+    return w_minus, p
 
 
 def main() -> int:

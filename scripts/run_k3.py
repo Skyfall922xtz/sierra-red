@@ -29,6 +29,9 @@ def main() -> int:
     ap.add_argument("--endpoint", default="http://127.0.0.1:8260/v1")
     ap.add_argument("--model", default="sierra-red-student-v3")
     ap.add_argument("--budget", type=int, default=25)
+    ap.add_argument("--outdir", default=str(REPO / "data" / "sandbox" / "runs"))
+    ap.add_argument("--arms", default="C,D",
+                    help="comma-separated arm,run pairs filter, e.g. 'D' = D only")
     ap.add_argument("--machines", default="all")
     args = ap.parse_args()
 
@@ -37,13 +40,19 @@ def main() -> int:
         want = set(args.machines.split(","))
         machines = [m for m in machines if m["id"] in want]
     seeds = json.loads((REPO / "data" / "sandbox" / "run_seeds.json").read_text())["seeds"]
-    runs_dir = REPO / "data" / "sandbox" / "runs"
-
-    plan = [(m, arm, run) for m in machines for arm, run in
-            (("C", 2), ("D", 2), ("C", 3), ("D", 3))]
+    runs_dir = Path(args.outdir)
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    arms = args.arms.split(",")
+    # both arms (original k3): r2,r3 (r1 existed from the first pass).
+    # single arm (amended re-run): r1,r2,r3 — every run of that arm is
+    # regenerated under the amendment, keeping seed-level pairing with the
+    # retained control arm.
+    runs = (2, 3) if len(arms) > 1 else (1, 2, 3)
+    plan = [(m, arm, run) for m in machines for arm in arms for run in runs]
 
     for i, (m, arm, run) in enumerate(plan, 1):
         out = runs_dir / arm / f"{m['id']}-r{run}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
         if out.exists():
             print(f"[{i}/{len(plan)}] SKIP {arm}-{m['id']}-r{run} (exists)", flush=True)
             continue

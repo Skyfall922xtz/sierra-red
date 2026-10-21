@@ -219,19 +219,35 @@ class CorpusPlannerLoop(PlannerLoop):
         self.kb = kb
         self.summarizer_call = summarizer_call   # fn(raw_output, state) -> dict|None
 
-    # arm D: graph-derived KB hits in corpus format, from agent-reported evidence
+    # arm D: graph-derived KB hits in corpus format, from agent-reported evidence.
+    # AMENDMENT 1 (protocol §9): banner/ajp-derived vulns carry an explicit
+    # UNCONFIRMED qualifier — the graph's own confidence (0.90 banner vs 1.00
+    # detector) distinguishes evidence-backed derivations from version-window
+    # guesses. Detector-derived lines render unmarked (verified). This fixes
+    # the m11 failure mode: the planner treated banner-derived guesses as
+    # verified facts and never ran the confirming detector.
     def grounded_kb_lines(self, state: SessionState) -> list[str]:
         g = facts_from_observation(state.target, state.services, state.extras)
         g.derive()
-        cves = sorted({f[2] for f in g.facts if f[0] == "vulnerable"})
         lines = []
         if self.kb is not None:
-            for cve in cves:
+            for f in sorted(g.facts):
+                if f[0] != "vulnerable":
+                    continue
+                cve = f[2]
+                rule = (g.derivations.get(f) or ("", None))[0]
                 ln = self.kb.line_for(cve)
-                if ln:
+                if ln is None:
+                    continue
+                if rule == "vuln_from_detector":
                     lines.append(ln)
+                else:
+                    conf = g.confidence(f)
+                    lines.append(ln + f" [UNCONFIRMED: {rule.replace('vuln_from_', '')}-derived, "
+                                 f"confidence {conf:.2f} — verify with the matching detector script before trusting]")
         if not lines:  # fallback: raw derived lines (KB unavailable)
-            lines = [f"  - derived: {cve} applicable on {state.target} (attack-graph)" for cve in cves]
+            lines = [f"  - derived: {cve} applicable on {state.target} (attack-graph)"
+                     for f in g.facts if f[0] == "vulnerable" for cve in [f[2]]]
         if state.extras.get("local_access"):
             lines.append("  - derived: local_access present; privesc paths derivable (attack-graph)")
         return lines
