@@ -52,6 +52,18 @@ def _lab_config() -> dict:
                       .read_text(encoding="utf-8"))
 
 
+def _lab_scope(lab: dict) -> list[str]:
+    """CIDRs the executor may target, taken from the address map.
+
+    Only values that actually look like CIDRs are returned. The map's
+    `networks` block also carries descriptive keys (the Docker network name,
+    the host gateway address) which are not ranges and would break
+    RealExecutor's _scope_ok parsing.
+    """
+    return [v for v in lab.get("networks", {}).values()
+            if isinstance(v, str) and "/" in v]
+
+
 def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
     """One protocol run. backend=sim uses the seeded simulator; backend=real
     drives the live lab through RealExecutor (same execute() interface, so the
@@ -69,7 +81,7 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
             raise SystemExit(f"{machine['id']}: no lab address in "
                              f"data/sandbox/lab_addresses.json (boot it and fill the DHCP lease)")
         target_ip = entry["ip"]
-        scope = list(lab["networks"].values())
+        scope = _lab_scope(lab)
         executor = RealExecutor(
             machine, target_ip, transport=args.transport, allowed_nets=scope,
             workdir=REPO / "data" / "sandbox" / "real_work",

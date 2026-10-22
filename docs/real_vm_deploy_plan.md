@@ -27,23 +27,54 @@ not the banners, not the ground truth, not the summarizer's behavior on real
 output. Treat them as absent. The README already says to scan from inside the
 Parrot VM; that step was skipped.
 
+**Superseded 2026-10-22/23.** The captures were retaken against the live lab and
+are in `data/processed/real_output_corpus.jsonl` (27 rows, 12 finding / 11 null /
+4 trap, all passing the M6 self-check). See §1 for how the agent actually
+reaches the lab — it is not Parrot.
+
 ## 1. Network topology (decide before writing code)
 
-Agent runs **inside the Parrot VM**, not on Windows:
+**Corrected 2026-10-23.** This section used to say "agent runs inside the
+Parrot VM". That is wrong and was never verified. The containers run in
+**Docker Desktop on the Windows host**, on `sierra-sandbox_lab_net`
+(172.30.0.0/24). Verified 2026-10-23:
+
+- From the Windows host, 172.30.0.0/24 has **no route**. Container services are
+  reachable only through published ports on 127.0.0.1, and those cover a subset
+  of each machine's services — m03's ssh and m08's ssh are unpublished, so a
+  host-based agent could never reach them.
+- From Parrot, the VMnet1 VMs (m01/m02/m04) are reachable, but Parrot has no
+  route to 172.30.0.0/24 either, so it cannot drive the container machines.
+- From **any container attached to `sierra-sandbox_lab_net`**, every lab
+  machine is reachable by its real IP, matching `lab_addresses.json` exactly.
+  Verified by probing m03/m05/m06/m07/m08/m10/m11/m12/m13/m09-dns/m10-tomcat.
+
+So the agent loop runs **as a container on the lab network**, not on Windows and
+not in Parrot:
 
 ```
-[Windows host]                    [Parrot VM]                    [lab]
-llama-server :8260  <--- VMnet1 --- agent loop + tools  --->  172.30.0.0/24 (docker)
-(model on 4060)       host-only                                 VMnet1 (m01/m02/m04)
+[Windows host]                       [agent container]              [lab]
+llama-server :8090  <-- 172.30.0.1 -- agent loop + tools  ------>  172.30.0.0/24
+(model on 4060,      (gateway,       (sierra-sandbox_lab_net)      VMnet1 m01/m02/m04
+ SIERRA_HOST=0.0.0.0) reachable)
 ```
 
-- Tools must see real IPs and real ports, or the scope guard (S4) and the
-  evidence register are meaningless.
-- llama-server stays on the host (4060); bind it to the VMnet1 interface only,
-  and allow that interface in the Windows firewall. CPU inference inside the
-  VM is not viable (8B Q4 ≈ 5 tok/s).
-- Parrot's NAT adapter must be **down** during runs, or the agent has an
-  egress path. Host-only only.
+- Tools see real IPs and real ports, so the scope guard (S4) and the evidence
+  register are meaningful.
+- llama-server stays on the host (4060) and is reachable from the lab net at
+  **172.30.0.1**, provided it binds `0.0.0.0` (`SIERRA_HOST=0.0.0.0`). Binding
+  to 127.0.0.1 — the default — makes it unreachable and the failure looks like a
+  model timeout, not a network one.
+- Egress control moves to the container network: `--network sierra-sandbox_lab_net`
+  with no additional bridge and no default route beyond it. A Docker network
+  with no gateway to the outside is the isolation Parrot's host-only adapter was
+  supposed to provide.
+- The agent image must ship all 10 tools (`which` check at startup, requirement
+  6 below). Parrot is no longer the tool source, so the image is the tool source.
+- VMnet1 targets (m01/m02/m04) are **not** on the container network. Reaching
+  them requires either a second agent container on a shared VMnet1 bridge, or
+  accepting that the container arm covers m03–m13 and the VM arm is separate.
+  This is the one remaining topology gap; it is not solved by this section.
 
 ## 2. The real tool executor — `src/sandbox/real_executor.py`
 

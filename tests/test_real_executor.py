@@ -6,6 +6,7 @@ path gets a test that fails if the guard is ever weakened.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.path.insert(0, str(REPO))
 from src.sandbox.real_executor import (  # noqa: E402
     OUTPUT_CAP, RealExecutor, _cap, nmap_xml_to_text,
 )
+from scripts.run_agent_sim import _lab_scope  # noqa: E402
 from src.agent.corpus_loop import CorpusSessionState, register_evidence  # noqa: E402
 
 M02_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -239,3 +241,34 @@ class TestScriptBlockIsNotAPort(unittest.TestCase):
         register_evidence(st, "nmap", text)
         self.assertEqual([(p, prod, ver) for p, prod, ver in st.services],
                          [(445, "microsoft-ds", "")])
+
+
+class TestLabScope(unittest.TestCase):
+    """The address map is data, and data grows. Every key added to `networks`
+    that is not a CIDR has to be filtered out before it reaches _scope_ok,
+    otherwise a descriptive note silently becomes an allowed target range."""
+
+    def test_scope_drops_non_cidr_entries(self):
+        lab = json.loads((REPO / "data" / "sandbox" / "lab_addresses.json")
+                         .read_text(encoding="utf-8"))
+        scope = _lab_scope(lab)
+        self.assertTrue(scope, "no CIDRs found in the address map")
+        for entry in scope:
+            self.assertIn("/", entry)
+            # must parse as a real network, not just contain a slash
+            ipaddress.ip_network(entry, strict=False)
+        # the descriptive keys must not leak into the scope
+        self.assertNotIn("sierra-sandbox_lab_net", scope)
+        self.assertNotIn("172.30.0.1", scope)
+        # and the real ranges must survive
+        self.assertIn("172.30.0.0/24", scope)
+        self.assertIn("192.168.234.0/24", scope)
+
+    def test_every_machine_has_an_address(self):
+        lab = json.loads((REPO / "data" / "sandbox" / "lab_addresses.json")
+                         .read_text(encoding="utf-8"))
+        machines = lab["machines"]
+        self.assertGreaterEqual(len(machines), 13)
+        for mid, entry in machines.items():
+            self.assertTrue(entry.get("ip"), f"{mid} has no address")
+            ipaddress.ip_address(entry["ip"])

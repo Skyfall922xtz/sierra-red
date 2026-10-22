@@ -1,5 +1,6 @@
 {
-  "_comment": "Runtime machine_id -> real lab address map. Replaces the simulator's derived 10.10.x.5 scheme for live runs. VERIFIED 2026-10-22.",
+  "_comment": "Runtime machine_id -> real lab address map. Replaces the simulator's derived 10.10.x.5 scheme for live runs.",
+  "_verified": "2026-10-23. Method: docker inspect for container addresses, nmap -sV from the Windows host for the VMnet1 VMs, and a throwaway container attached to sierra-sandbox_lab_net for end-to-end reachability.",
   "attack_box": {
     "vm_dir": "D:\\vmware\\Debian 7.x 64-bit.vmx",
     "note": "misnamed by VMware (guestOS=debian7-64) but is a modern Parrot: SSH banner OpenSSH_10.3p1 Debian-1~bpo13+1",
@@ -11,18 +12,22 @@
   },
   "networks": {
     "docker_lab": "172.30.0.0/24",
-    "vmnet1_lab": "192.168.234.0/24"
+    "docker_network_name": "sierra-sandbox_lab_net",
+    "vmnet1_lab": "192.168.234.0/24",
+    "host_gateway_from_lab_net": "172.30.0.1"
   },
   "machines": {
     "m01": {
       "ip": "192.168.234.100",
       "kind": "vm",
-      "note": "Metasploitable2. NOT REACHABLE 2026-10-22: image expects eth0 on host-only, but eth0 is NAT and eth1 is host-only, so its static 192.168.234.100 lands on the NAT net. Fix: set ethernet0.connectionType=hostonly in Metasploitable.vmx (powered off) or configure eth1 in-guest."
+      "verified": "2026-10-23 nmap -sV from host: 21/vsftpd 2.3.4, 22/OpenSSH 4.7p1, 23/telnet, 25/Postfix, 80/Apache 2.2.8, 139+445/Samba 3.X, 3306/MySQL 5.0.51a, 5900/VNC. Host: metasploitable.localdomain.",
+      "note": "STALE NOTE CORRECTED. The 2026-10-22 entry claimed NOT REACHABLE (its static 192.168.234.100 landing on the NAT net). It is reachable on VMnet1 and is textbook Metasploitable2. Either no fix was ever needed or one was applied silently."
     },
     "m02": {
       "ip": "192.168.234.130",
       "kind": "vm",
-      "note": "win7 eternalblue-PC — verified live 2026-10-22 (TTL 128, 445 open)"
+      "verified": "2026-10-23 nmap --script smb-vuln-ms17-010 from host: 445 open, VULNERABLE, IDs CVE:CVE-2017-0143, Risk factor HIGH.",
+      "note": "win7 eternalblue-PC. This closes the one unverified detector before the full run. register_evidence's VULNERABLE path is exercised by a genuine positive here, not a negated patched verdict."
     },
     "m03": {
       "ip": "172.30.0.11",
@@ -32,11 +37,13 @@
     "m04": {
       "ip": "192.168.234.133",
       "kind": "vm",
+      "verified": "2026-10-23 nmap from host: 8080/tcp open, 3389 closed, host up.",
       "note": "win7 aaaaaa-PC, Tomcat 7.0.79 on 8080. VERIFIED 2026-10-22 22:10: guest hung after boot (VMware Tools silent, no DHCP renewal); hard reset fixed it. DHCP gave it .133, NOT the old .129 — always re-read the lease, the address is not stable. CVE-2017-12615 verified: PUT /test.jsp/ -> 204, GET -> executes, DELETE cleans up."
     },
     "m05": {
       "ip": "172.30.0.12",
       "kind": "docker",
+      "verified": "2026-10-23 reachable from a lab-net container on 80/tcp; published on the host as 18081.",
       "note": "apache traversal, cgid off"
     },
     "m06": {
@@ -52,22 +59,35 @@
     "m08": {
       "ip": "172.30.0.15",
       "kind": "docker",
+      "verified": "2026-10-23 reachable from a lab-net container on 445/tcp; published on the host as 18445.",
       "note": "samba 4.5.9 guest-writable share"
     },
     "m09": {
       "ip": "172.30.0.16",
       "kind": "docker",
-      "note": "nginx resolver rce + dns on :53"
+      "note": "nginx resolver rce. The DNS resolver is a SEPARATE container — see m09-dns. Probing 172.30.0.16:53 fails."
+    },
+    "m09-dns": {
+      "ip": "172.30.0.53",
+      "kind": "docker",
+      "verified": "2026-10-23 reachable from a lab-net container on 53/tcp.",
+      "note": "ADDED 2026-10-23 — was absent from this file entirely. Container m09-dns, published on the host as 18053 (tcp+udp)."
     },
     "m10": {
       "ip": "172.30.0.17",
       "kind": "docker",
       "note": "edge; backend m10-tomcat at 172.30.0.31 (discovery-gated)"
     },
+    "m10-tomcat": {
+      "ip": "172.30.0.31",
+      "kind": "docker",
+      "verified": "2026-10-23 reachable from a lab-net container on 8080 and 8009.",
+      "note": "ADDED 2026-10-23 — was only ever mentioned in m10's note, never a first-class entry. Discovery-gated backend behind m10-edge."
+    },
     "m11": {
       "ip": "172.30.0.18",
       "kind": "docker",
-      "note": "patched control — README caveat: 2.4.50 is 42013-vulnerable; bump to 2.4.51 before real collection"
+      "note": "patched control — README caveat: 2.4.50 is 42013-vulnerable; bumped to 2.4.51 before real collection (Amendment 3)"
     },
     "m12": {
       "ip": "172.30.0.19",
@@ -79,5 +99,11 @@
       "kind": "docker",
       "note": "benign control"
     }
+  },
+  "reachability": {
+    "finding": "A container attached to sierra-sandbox_lab_net reaches every lab machine by its real IP. The Windows host does NOT: 172.30.0.0/24 has no route from the host, and container services are reachable only through published ports on 127.0.0.1, which cover a subset of each machine's services (m03's ssh and m08's ssh are unpublished, for instance).",
+    "consequence": "The agent loop must run inside the lab network, not on the host and not in the Parrot VM. Parrot can reach the VMnet1 VMs but has no route to 172.30.0.0/24, so the Parrot attack box cannot drive the container machines directly.",
+    "recommendation": "Run the agent loop as a container on sierra-sandbox_lab_net. It then matches this address map exactly, with no NAT or port-rewriting in the path. The model server stays on the host and is reachable from the lab net at 172.30.0.1, PROVIDED it binds 0.0.0.0 (SIERRA_HOST=0.0.0.0); verified 2026-10-23 that 172.30.0.1:<published port> is reachable from a lab-net container.",
+    "unverified": "Parrot's own reachability to 172.30.0.0/24 was not retested: the host's ed25519 key fails to load under this Git Bash's OpenSSH 10.3p1 / OpenSSL 3.5.7 with 'error in libcrypto: unsupported', despite the key being a clean, unencrypted, LF-only OpenSSH-format file. It does not matter if the agent runs on the lab net, which is the recommendation."
   }
 }
