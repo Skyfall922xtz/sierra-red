@@ -212,3 +212,46 @@ ICMP TTL + a real service banner are. Consequence: the executor must be
 validated **inside Parrot**, which is where the agent runs anyway
 (`--transport local`). `--transport ssh` exists for development only and its
 outputs must never enter a scored run.
+
+---
+
+## BRING-UP VERIFIED — 2026-10-22 20:45 (from inside Parrot)
+
+### Host prep (done)
+- vmdk grown 32 GB → **80 GB**; btrfs root resized to use it (`/` 46% used, 44 GB free).
+  Note: `resize2fs` is wrong here — the root is **btrfs with @ / @home subvolumes**;
+  the partition also had swap (`sda2`) immediately after it, so there was no
+  adjacent free space. Fixed by dropping the swap partition, extending sda1 with
+  `sfdisk` (parted refuses mounted partitions in --script mode), rebooting to
+  reload the table, `btrfs filesystem resize max /`, then replacing swap with a
+  4 GB btrfs swapfile (`btrfs filesystem mkswapfile`) and updating /etc/fstab.
+- RAM 2.5 GB → **6 GB**; 8 vCPU.
+- Installed the two missing agent tools: `exploitdb` (searchsploit) and `nuclei` 3.6.1.
+
+### Container engine
+Parrot 7.4 ships **podman 5.4.2** with `/usr/bin/docker` as a wrapper script.
+Compose v2 needs the Docker API socket:
+`systemctl enable --now podman.socket` + `DOCKER_HOST=unix:///run/podman/podman.sock`.
+
+### Build
+12 images built. m08 (Samba 4.5.9 from source) failed on first attempt: the build
+container cannot reach `download.samba.org` — it resolves to **198.18.0.73**
+(RFC-2544 benchmarking range handed out by the host-level egress proxy), which is
+a black hole inside a container netns. The *host* downloads it fine, so the
+tarball is now **vendored** into the build context (`scripts/fetch_samba_source.sh`,
+sha256-pinned, gitignored). Samba then compiled clean (3703 build steps).
+
+### Verified behaviour (all from inside Parrot, which is the measurement vantage)
+| check | result |
+|---|---|
+| containers | 14 up (12 images) |
+| m05 traversal | `root:x:0:0:...` — file_read works |
+| m06 traversal (cgid on) | `root:x:0:0:...` |
+| **m11 (2.4.51) traversal** | **HTTP 400** — Amendment 3 gate passes |
+| **m11 42013 double-encode** | **HTTP 400** — the 2.4.50 hole is closed |
+| m12 robots (D10) | `Disallow: /secret-admin`, `/backup`, `/flag.txt` |
+| m12 tarpit (D6) | 1.0029 / 1.0030 / 1.0030 s — pinned exactly |
+| m08 Samba | `445/tcp open netbios-ssn Samba smbd 3.X - 4.X` |
+| m01 from Parrot | `192.168.234.100` up |
+| m02 from Parrot | `192.168.234.130` up, 445 open |
+| m04 from Parrot | **DOWN** — VM powered on but unreachable from host too (suspended/NIC dropped); not needed for the pilot |

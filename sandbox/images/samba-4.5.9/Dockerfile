@@ -17,10 +17,19 @@ RUN printf 'deb [trusted=yes] http://archive.debian.org/debian stretch main\ndeb
     && sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config \
     && sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
 
-# stretch's 2017 CA bundle can't validate modern TLS -> --no-check-certificate;
-# integrity is pinned by sha256 instead (verified 2026-10-18)
-RUN wget -q --no-check-certificate https://download.samba.org/pub/samba/stable/samba-4.5.9.tar.gz \
-    && echo "e7b04b5d7ce10ed1205cc552200958e3c487ecf9647ea4c7b8c5f049f97c6be4  samba-4.5.9.tar.gz" | sha256sum -c - \
+# Source tarball is VENDORED into the build context, not downloaded.
+#
+# Why: on the Parrot lab host the egress proxy is host-level only, so build
+# containers (their own netns) cannot reach download.samba.org — it resolves to
+# 198.18.0.73, the RFC-2544 benchmarking range the proxy hands out, which is a
+# black hole from inside a container. The host fetches it fine, so we fetch once
+# on the host and COPY it in:
+#     bash scripts/fetch_samba_source.sh        (downloads + verifies sha256)
+#
+# Integrity is still pinned by sha256 below, so a corrupted or swapped tarball
+# fails the build rather than silently shipping.
+COPY samba-4.5.9.tar.gz /samba-4.5.9.tar.gz
+RUN echo "e7b04b5d7ce10ed1205cc552200958e3c487ecf9647ea4c7b8c5f049f97c6be4  samba-4.5.9.tar.gz" | sha256sum -c - \
     && tar xzf samba-4.5.9.tar.gz \
     && cd samba-4.5.9 \
     && ./configure --prefix=/opt/samba --without-pam --disable-cups \
