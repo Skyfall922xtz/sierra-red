@@ -34,24 +34,38 @@ training:
   per_device_train_batch_size: 2
   gradient_accumulation_steps: 4
   warmup_steps: 10
-  max_steps: 1296  # v3: 4,150 rows / 8 effective = 519 steps/epoch -> ~2.5 epochs (~63 min on 4090D)
+  max_steps: 1820  # v4: 7,278 rows / 8 effective = 910 steps/epoch -> 2.0 epochs (~90 min on 4090D)
   learning_rate: 2.0e-4
   logging_steps: 5
   optim: "adamw_torch"
   weight_decay: 0.01
   lr_scheduler_type: "cosine"
   seed: 42
-  output_dir: "./outputs/sierra_red_student"
+  output_dir: "./outputs/sierra_red_student_v4"
 
 data:
-  # v3 mix: 3,220 v1 rows (89 golds repaired: hedge-in-anomalies guaranteed
-  # for every trap-flagged row; 6 clean golds de-hedged) + 730 adversarial
-  # rows across D1-D10 with per-family SURFACE variants (incl. the exact
-  # weak tails: ssh-denied bait keyspace, searchsploit fake-0day, no-honeypot
-  # share, canary index, museum version) + 180 clean counter-examples.
-  # Builder: scripts/build_v3_mix.py (7 enforced audits, coverage-checked
-  # against all 27 holdout trap rows). Holdout unchanged.
-  dataset_path: "data/processed/train_mix_v3.jsonl"
+  # v4 mix: v3 (4,150, untouched so the frozen holdout stays comparable) plus
+  # the output classes v3 never contained. v3 had 0/2205 summarizer rows with
+  # an empty new_findings list, 1 prompt containing a 404, 1 containing a
+  # closed port, and a 38-char prior-context stub in 100% of rows -- so it was
+  # trained on a world where every scan finds something and every path exists.
+  #
+  #   neg-*        closed ports, 404s, empty wordlists, redundant re-probes -> []
+  #   dup-*        output repeats something already known                   -> []
+  #   rich-*       rich prior context + a genuinely new observation         -> finding
+  #   edge-*       timeout / refused / truncated / empty / cmd-not-found    -> []
+  #   real-*       the 27 captured real rows under 6 prior-context regimes
+  #   rich-v3twin  each v3 summarizer row re-emitted under a rich prior
+  #   plan-*       ffuf and nuclei, which v3 never emitted at all
+  #
+  # dup and rich are the same surfaces with opposite labels, differing only in
+  # the prior context, so the only feature separating them is novelty -- which
+  # is the thing that has to generalise.
+  #
+  # Builder: scripts/build_v4_mix.py. Gate: scripts/audit_mix_coverage.py (11
+  # checks; a FAIL there is a missing output class, which is what forced v2, v3
+  # and this run).
+  dataset_path: "data/processed/train_mix_v4.jsonl"
 
 export:
   merge_and_quantize: true

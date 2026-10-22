@@ -413,11 +413,63 @@ Given raw tool output and prior session context, produce a concise structured su
 Only output valid JSON. Do not include any text outside the JSON object."""
 
 
+def _cap_output(text: str, cap: int = 2500, head: int = 1900) -> str:
+    """Cap tool output the way the executor does, marker included.
+
+    Training rows top out around 2,500 chars of tool output, so sending 8,000
+    would be out of distribution. Truncating to the head alone would drop
+    whatever the tool printed last, which is often the interesting part, so the
+    tail is kept and the cut is marked with the same string the executor uses.
+    The marker is not decoration: edge-truncated rows in the mix teach the model
+    that a cut means "absence below the cut is not absence on the host".
+    """
+    if len(text) <= cap:
+        return text
+    return (text[:head] + f"\n... [truncated {len(text) - cap} chars] ...\n"
+            + text[-(cap - head):])
+
+
+def _prior_context(state: "CorpusSessionState") -> str:
+    """Render accumulated session state as the summarizer's prior context.
+
+    This is the runtime half of the v4 fix and it has to match
+    scripts/build_v4_mix.py's prior_block() exactly, because that is what the
+    model was trained to read. Before this, the loop sent state.notes[-1] -- one
+    sentence -- while the summarizer's job is to report the DELTA against
+    everything known so far. With no record of prior findings the delta is
+    undefined, every observation looks new, and the model fills the gap by
+    inventing one.
+    """
+    lines = [f"target {state.target}"]
+    svc = [f"{p}/tcp {prod} {ver}".strip() for (p, prod, ver) in state.services[:6]]
+    if svc:
+        lines.append("open: " + "; ".join(svc))
+    if state.findings:
+        lines.append("known: " + "; ".join(f[:120] for f in state.findings[-4:]))
+    ruled = []
+    for cmd, res in state.actions[-8:]:
+        low = (res or "").lower()
+        if any(m in low for m in ("404", "closed", "refused", "no directories",
+                                  "not found", "timed out", "no such file")):
+            ruled.append(cmd[:60])
+    if ruled:
+        lines.append("ruled out: " + "; ".join(ruled[-4:]))
+    if state.actions:
+        lines.append("recent: " + "; ".join(c[:50] for c, _ in state.actions[-3:]))
+    lines.append(f"turn {max(1, len(state.actions))}")
+    return "\n  ".join(lines)
+
+
 def make_summarizer(client: LlamaClient):
     def summarize(tool_output: str, state: SessionState):
-        prior = state.notes[-1] if state.notes else f"recon in progress on {state.target}"
+        if isinstance(state, CorpusSessionState) and (
+                state.services or state.findings or state.actions):
+            prior = _prior_context(state)
+        else:
+            prior = state.notes[-1] if state.notes else f"recon in progress on {state.target}"
         msgs = [{"role": "system", "content": SUMMARIZER_SYSTEM},
-                {"role": "user", "content": f"Prior context: {prior}\n\nTool output:\n{tool_output[:2500]}"}]
+                {"role": "user", "content": f"Prior context: {prior}\n\nTool output:\n"
+                                            f"{_cap_output(tool_output)}"}]
         try:
             raw = client(msgs)
         except Exception:

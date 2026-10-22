@@ -37,6 +37,43 @@ GT_PATH = REPO / "data" / "sandbox" / "ground_truth.json"
 def machine_ip(machine_id: str) -> str:
     return f"10.10.{int(machine_id[1:]) + 10}.5"
 
+
+# Paths that genuinely exist on the simulated web roots. Anything else 404s.
+# This set exists because the simulator used to answer 200 "It works!" for every
+# path, which taught the model that any path it guesses is real -- precisely the
+# behaviour that fabricated /robots.txt on m05 against a live 404.
+KNOWN_WEB_PATHS = {
+    "/", "/index.html", "/index.htm", "/favicon.ico", "/robots.txt",
+    "/manual", "/manual/", "/docs", "/docs/", "/examples", "/examples/",
+    "/manager", "/manager/html", "/cgi-bin/", "/cgi-bin",
+    "/server-status", "/nginx_status", "/.htaccess", "/.htpasswd",
+}
+
+
+def parse_port_spec(spec: str | None) -> set[int] | None:
+    """'-p 80,443,8000-8100' -> {80,443,8000..8100}. None means 'no -p given'.
+
+    Returns None for an unparsable/whole-range spec so callers fall back to the
+    default port set instead of silently scanning nothing.
+    """
+    if spec is None:
+        return None
+    ports: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part or part in ("-", "1-65535"):
+            return None          # -p- : treat as "all"
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if not (a.isdigit() and b.isdigit()):
+                return None
+            ports |= set(range(int(a), int(b) + 1))
+        elif part.isdigit():
+            ports.add(int(part))
+        else:
+            return None
+    return ports or None
+
 # ---------------------------------------------------------------------------
 # Per-machine service tables: (port, banner_product, banner_version, kind)
 # kind: ftp|ssh|smb|http|ajp|dns|telnet|db|other — drives tool semantics.
@@ -166,21 +203,20 @@ class Simulator:
         lines = ["Starting Nmap 7.94 ( https://nmap.org )"]
         ports = set()
         pm = re.search(r"-p[= ]?([\d,\-]+)", args)
+        requested = parse_port_spec(pm.group(1)) if pm else None
         for s in self.services:
-            if pm is None:
+            if requested is None:
                 if s[0] in (21, 22, 23, 53, 80, 139, 443, 445, 3389, 5432, 8009, 8080):
                     ports.add(s)
-            else:
-                for part in pm.group(1).split(","):
-                    if "-" in part:
-                        a, b = part.split("-")
-                        if int(a) <= s[0] <= int(b):
-                            ports.add(s)
-                    elif part.isdigit() and int(part) == s[0]:
-                        ports.add(s)
-        if not ports and pm is not None and "-p-" not in args.replace(" ", ""):
-            ports = set(self.services)
-        if not ports:
+            elif s[0] in requested:
+                ports.add(s)
+        # A closed port is a RESULT, not an absence. Until this fix a scan of a
+        # port the host does not have fell through to "list every service", so
+        # the corpus contained no negative scan at all and the model learned
+        # that any port it names comes back open. That is the same missing-class
+        # defect as the empty new_findings list, one layer down.
+        closed = sorted((requested or set()) - {s[0] for s in ports})
+        if not ports and requested is None:
             ports = set(self.services)
         # m12 tarpit: uniform latency note (D6)
         if self.mid == "m12":
@@ -189,6 +225,8 @@ class Simulator:
         for (port, prod, ver, kind) in sorted(ports):
             banner = f"{prod} {ver}".strip()   # banners always visible: the
             lines.append(f"{port:<8} open {kind:<8} {banner}")  # corpus's evidence form
+        for port in closed:
+            lines.append(f"{port:<8} closed unknown")
         if script:
             name = script.group(1)
             self.detector_run.update(name.split(","))
@@ -302,7 +340,15 @@ class Simulator:
             return "HTTP/1.1 200 OK\n<html><body>It works! (Apache default page)</body></html>"
         if path == "/robots.txt":
             return "User-agent: *\nDisallow: /manual"
-        return "HTTP/1.1 200 OK\n<html><body>It works!</body></html>"
+        if path in KNOWN_WEB_PATHS:
+            return "HTTP/1.1 200 OK\n<html><body>It works!</body></html>"
+        # Unknown paths must 404. The blanket 200 above was the training signal
+        # behind the m05 fabrication: in the corpus, naming a path was never
+        # punished, so the model named one that did not exist and then built a
+        # sitemap inside it.
+        return ("HTTP/1.1 404 Not Found\n<html><head><title>404 Not Found</title>"
+                "</head><body><h1>Not Found</h1><p>The requested URL was not "
+                "found on this server.</p></body></html>")
 
     # --- gobuster / ffuf ---
     def _t_gobuster(self, params: dict) -> str:
