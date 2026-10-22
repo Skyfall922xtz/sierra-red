@@ -54,7 +54,13 @@ from src.attack_graph import facts_from_observation
 # from. The summarizer contributes findings/anomalies/context and the
 # softer signals (local access, writable shares) on top of this.
 # ---------------------------------------------------------------------------
-NMAP_TABLE = re.compile(r"^(\d{1,5})\s+open\s+\S+\s+(.+)$", re.M)
+# Port table row: "445      open   microsoft-ds  Microsoft Windows SMB 7".
+# [ \t] not \s: \s matches newlines, so a banner-less port row followed by an
+# nmap script block ("| smb-enum-shares: ...") matched as one row and the
+# script name was registered as the service product. The version column is
+# optional — nmap omits it when -sV found nothing.
+NMAP_TABLE = re.compile(
+    r"^(\d{1,5})[ \t]+open[ \t]+(\S+)(?:[ \t]+(.+?))?[ \t]*$", re.M)
 CVE_PAT = re.compile(r"CVE-\d{4}-\d{4,7}")
 # nmap script name -> the CVE it detects (detector verdicts may name the
 # CVE only in the script header, e.g. http-vuln-cve2021-41773)
@@ -70,7 +76,12 @@ def register_evidence(state: SessionState, tool: str, output: str):
         return
     for m in NMAP_TABLE.finditer(output):
         port = int(m.group(1))
-        rest = m.group(2).strip()
+        service = m.group(2)
+        rest = (m.group(3) or "").strip()
+        if not rest:
+            # banner-less port row: keep the port, no product/version to parse
+            state.add_service(port, service, "")
+            continue
         # nmap prints "product version [extrainfo]" — e.g.
         #   "Apache httpd 2.4.49 (Unix)"   "Microsoft Windows SMB 7"
         #   "PostgreSQL DB 8.3.x"          "Samba smbd 4.5.9"

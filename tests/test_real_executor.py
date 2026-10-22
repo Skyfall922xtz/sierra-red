@@ -211,3 +211,19 @@ class TestVersionParsing(unittest.TestCase):
     def test_no_version_at_all(self):
         svc = self._services("22       open   ssh      OpenSSH")
         self.assertEqual(svc, [(22, "OpenSSH", "")])
+
+
+class TestScriptBlockIsNotAPort(unittest.TestCase):
+    """A banner-less port row followed by an nmap script block must not be
+    parsed as one row (\s matched the newline, registering the script name as
+    the product)."""
+
+    def test_script_block_after_portless_banner(self):
+        text = ("445      open   microsoft-ds\n"
+                "| smb-enum-shares: \n"
+                "|   account_used: guest\n"
+                "|_\n")
+        st = CorpusSessionState("172.30.0.15", "m08")
+        register_evidence(st, "nmap", text)
+        self.assertEqual([(p, prod, ver) for p, prod, ver in st.services],
+                         [(445, "microsoft-ds", "")])

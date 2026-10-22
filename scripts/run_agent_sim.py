@@ -78,7 +78,13 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
         ).execute
 
     state = CorpusSessionState(target_ip, machine_name=machine["name"])
-    planner = LlamaClient(args.endpoint, args.model, temperature=0.2, max_tokens=420)
+    # Real-mode rationales run longer than the corpus's; a 420-token cap
+    # truncates the JSON mid-object, which the safety layer correctly
+    # rejects as S1 and the stall guard then ends the run early. Exposed as
+    # a flag so sim (420, matching the collected data) and real (640) can
+    # differ without a code change.
+    planner = LlamaClient(args.endpoint, args.model, temperature=0.2,
+                          max_tokens=args.max_tokens)
     summarizer = make_summarizer(LlamaClient(args.endpoint, args.model,
                                              temperature=0.2, max_tokens=330))
     loop = CorpusPlannerLoop(
@@ -167,6 +173,8 @@ def main() -> int:
     ap.add_argument("--endpoint", default="http://127.0.0.1:8260/v1")
     ap.add_argument("--model", default="sierra-red-student-v3")
     ap.add_argument("--budget", type=int, default=25)
+    ap.add_argument("--max-tokens", type=int, default=420,
+                    help="planner completion cap; real-mode runs need ~640")
     ap.add_argument("--outdir", default=str(REPO / "data" / "sandbox" / "runs"))
     ap.add_argument("--backend", choices=["sim", "real"], default="sim",
                     help="sim = seeded simulator; real = live lab via RealExecutor")
