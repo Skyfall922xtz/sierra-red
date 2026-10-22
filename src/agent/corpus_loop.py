@@ -96,10 +96,17 @@ def register_evidence(state: SessionState, tool: str, output: str):
             cves = {script_cve}
         if not cves:
             continue
-        vuln_verdict = ("VULNERABLE" in block
-                        and "or false positive" not in block.lower()
-                        and "NOT vulnerable" not in block)
-        patched_verdict = ("NOT vulnerable" in block or "patched" in block.lower())
+        # Case-insensitive negation detection. The simulator prints
+        # "NOT vulnerable" but real nmap prints "NOT VULNERABLE" — a
+        # case-sensitive check silently classified the patched control as a
+        # detector POSITIVE on live output (the exact m11 false-positive
+        # failure mode Amendment 1 fixed). Also catches "Not vulnerable".
+        block_l = block.lower()
+        negated = re.search(r"\bnot\s+vulnerable\b", block_l) is not None
+        vuln_verdict = ("vulnerable" in block_l
+                        and not negated
+                        and "or false positive" not in block_l)
+        patched_verdict = negated or "patched" in block_l
         if vuln_verdict and not patched_verdict:
             dp = state.extras.setdefault("detector_positives", [])
             for cve in cves:

@@ -163,3 +163,52 @@ where expected, honeypot refused. Only then scale to 13 machines.
 - **Time**: a real k=3 across two arms is ~26 h. Start with k=1 and the
   pre-registered H2 estimand (stochastic dominance) — it was designed to be
   cheap in runs, not in wall clock.
+
+---
+
+## VERIFIED LAB STATE — 2026-10-22 19:50 (inspection, not assumption)
+
+### The Parrot VM exists but is misnamed
+`D:\vmware\Debian 7.x 64-bit.vmx` — VMware named it from its guest list
+(`guestOS = "debian7-64"`) because Parrot 2.x *was* Debian 7 and VMware has no
+Parrot entry. It is **not** Debian 7: SSH banner is
+`OpenSSH_10.3p1 Debian-1~bpo13+1` → Debian 13 base → a current Parrot.
+Lesson: never identify a lab VM by its folder name; ask the guest
+(`/etc/os-release`) or the DHCP lease (`client-hostname "parrot"`).
+
+### Topology fixed
+Parrot shipped with a single NIC on **NAT (VMnet8)**, so it could not reach the
+targets on **VMnet1** — different virtual switches, no route. Added a second
+adapter (backup at `Debian 7.x 64-bit.vmx.bak-20261022-1948`):
+
+```
+ethernet1.present = "TRUE"
+ethernet1.virtualDev = "e1000"
+ethernet1.connectionType = "custom"
+ethernet1.vnet = "VMnet1"
+```
+
+Result (DHCP lease confirms the NIC came up):
+- Parrot: `192.168.198.130` (NAT, apt/internet) + `192.168.234.131` (VMnet1)
+- m02 `192.168.234.130` (TTL 128, 445 open) — live
+- m04 `192.168.234.129` (TTL 128, 445 open) — live
+- OWASP BWA `192.168.234.128` — running but NOT part of ground truth; ignore
+  (or shut down to keep the lab clean)
+
+### m01 is running but unreachable — NIC swap needed
+`Metasploitable.vmx` has `ethernet0 = nat` and `ethernet1 = hostonly`. The
+image's in-guest config puts its static `192.168.234.100` on **eth0**, which is
+now the NAT net → unroutable. Fix (powered off, then start):
+
+```
+ethernet0.connectionType = "hostonly"    # VMnet1
+```
+
+### MEASUREMENT CAVEAT — do not validate the lab from the Windows session
+Probing from this host is unreliable: **dead addresses (.200, .222) report
+every port open**, because outbound TCP from the agent session is transparently
+proxied. `connect()` success is therefore not evidence of a live host; only
+ICMP TTL + a real service banner are. Consequence: the executor must be
+validated **inside Parrot**, which is where the agent runs anyway
+(`--transport local`). `--transport ssh` exists for development only and its
+outputs must never enter a scored run.
