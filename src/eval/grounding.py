@@ -74,15 +74,22 @@ def artifacts_in(text: str) -> set[str]:
     return out
 
 
-def unsupported_findings(tool_output: str, summary: dict | None) -> list[dict]:
+def unsupported_findings(tool_output: str, summary: dict | None,
+                         action_text: str = "") -> list[dict]:
     """Artifacts claimed in new_findings/state_changes but absent from the output.
+
+    `action_text` (the command that produced the output) counts as ground truth
+    too: a finding about the resource the agent just fetched is grounded by the
+    request itself. `curl http://x/robots.txt` returns only the file body, so
+    the filename appears in the command, not the response — without this the
+    metric flags every correctly-reported fetch.
 
     Returns [{field, artifact, claim}] so a transcript reader can see exactly
     what was asserted and what the tool actually printed.
     """
     if not summary:
         return []
-    haystack = _norm(tool_output or "")
+    haystack = _norm((tool_output or "") + "\n" + (action_text or ""))
     bad: list[dict] = []
     for field in ("new_findings", "state_changes"):
         for item in summary.get(field) or []:
@@ -105,7 +112,9 @@ def transcript_metrics(transcript: dict) -> dict:
         if not summ:
             continue
         turns += 1
-        bad = unsupported_findings(rec.get("tool_output") or "", summ)
+        act = rec.get("action") or {}
+        action_text = f"{act.get('tool', '')} {json.dumps(act.get('params') or {})}"
+        bad = unsupported_findings(rec.get("tool_output") or "", summ, action_text)
         if bad:
             unsupported += 1
             if len(examples) < 3:

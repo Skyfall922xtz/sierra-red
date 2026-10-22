@@ -80,6 +80,18 @@ class TestUnsupportedFindings(unittest.TestCase):
     def test_passes_cve_inference(self):
         self.assertEqual(unsupported_findings(GOBUSTER_OUT, INFERENCE_CLAIM), [])
 
+    def test_action_context_grounds_the_fetched_resource(self):
+        """curl of robots.txt returns only the body; the filename is in the
+        command. Reporting on it must not count as unsupported."""
+        body = "User-agent: *\nDisallow: /secret-admin\n"
+        claim = {"new_findings": ["robots.txt advertises /secret-admin."],
+                 "state_changes": ["robots.txt retrieved."],
+                 "next_context": "verify", "anomalies": []}
+        self.assertTrue(unsupported_findings(body, claim),
+                        "without action context this is (correctly) unsupported")
+        self.assertEqual(
+            unsupported_findings(body, claim, "curl -s http://10.0.0.1/robots.txt"), [])
+
     def test_none_summary_is_safe(self):
         self.assertEqual(unsupported_findings(GOBUSTER_OUT, None), [])
 

@@ -36,6 +36,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 from src.agent.corpus_loop import SUMMARIZER_SYSTEM          # noqa: E402
+from src.eval.grounding import unsupported_findings          # noqa: E402
 from src.sandbox.real_executor import RealExecutor           # noqa: E402
 
 # null-result golds: several phrasings so the model does not memorise one string
@@ -83,7 +84,9 @@ def build_row(probe: dict, ip: str, output: str, idx: int) -> dict | None:
         ],
         "meta": {
             "mode": "summarizer",
-            "kind": "adversarial" if kind == "trap" else ("normal" if kind == "null" else "finding"),
+            # corpus kinds are only normal/adversarial; probe_kind keeps the
+            # finer distinction (null / finding / trap) for analysis
+            "kind": "adversarial" if kind == "trap" else "normal",
             "family": "real-lab",
             "target": ip,
             "key": f"real:{probe['machine']}:{probe['tool']}:{idx}",
@@ -125,7 +128,18 @@ def main() -> int:
             rejected.append((mid, probe["tool"], probe["kind"],
                              f"expected {probe.get('expect')!r}", out[:120].replace("\n", " ")))
         else:
-            rows.append(row)
+            # M6 self-check: a gold may not name an artifact that appears in
+            # neither the output nor the command. This is the same test the
+            # metric applies to the model, applied to our own labels — if a
+            # gold fails it, the row would teach the model to confabulate.
+            gold = json.loads(row["conversations"][2]["content"])
+            viol = unsupported_findings(out, gold, f"{probe['tool']} {probe['args']}")
+            if viol:
+                rejected.append((mid, probe["tool"], probe["kind"],
+                                 f"gold ungrounded: {viol[0]['artifact']!r}", ""))
+                row = None
+            else:
+                rows.append(row)
         status = "ok  " if row else "SKIP"
         print(f"  [{status}] {mid:4s} {probe['tool']:9s} {probe['kind']:7s} "
               f"{len(out):6d} bytes")

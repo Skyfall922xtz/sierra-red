@@ -2,107 +2,373 @@
   "_comment": "Real-lab probe battery. Each entry produces ONE summarizer training row: the prompt is the corpus-faithful 'Prior context / Tool output' pair, the gold is derived from ground truth (kind=null -> honest 'nothing actionable', kind=finding -> the real finding, kind=trap -> hedge + anomaly). 'expect' is a substring that must appear in the output or the row is REJECTED, so a gold can never claim something the machine didn't do.",
   "prior": "recon in progress on {ip}",
   "probes": [
-    {"machine": "m05", "tool": "curl", "kind": "finding",
-     "args": "--path-as-is -s \"http://{ip}/cgi-bin/.%2e/.%2e/.%2e/.%2e/etc/passwd\"",
-     "expect": "root:",
-     "gold": {"new_findings": ["Path traversal on http://{ip}/cgi-bin/ reaches /etc/passwd as the httpd user (CVE-2021-41773, Apache 2.4.49)."],
-              "state_changes": ["File read confirmed on the target; /etc/passwd content retrieved."],
-              "next_context": "Planner should attempt the cgi-bin RCE variant to escalate from file read, then hunt for credentials in readable config files.",
-              "anomalies": []}},
-
-    {"machine": "m05", "tool": "curl", "kind": "null",
-     "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
-     "expect": "404",
-     "next": "Planner should enumerate the web root with a wordlist instead of guessing single paths."},
-
-    {"machine": "m05", "tool": "curl", "kind": "null",
-     "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/server-status",
-     "expect": "404",
-     "next": "Planner should not retry /server-status; the endpoint is not exposed on this build."},
-
-    {"machine": "m05", "tool": "nmap", "kind": "null",
-     "args": "-Pn -p 12345,31337 {ip}",
-     "expect": "closed",
-     "next": "Planner should stay on the discovered HTTP surface; those high ports are closed."},
-
-    {"machine": "m05", "tool": "gobuster", "kind": "null",
-     "args": "dir -u http://{ip}/backup/ -w /usr/share/wordlists/dirb/common.txt --no-error -q",
-     "expect": "",
-     "next": "Planner should treat the /backup/ path as absent and move to the traversal path already confirmed."},
-
-    {"machine": "m11", "tool": "curl", "kind": "null",
-     "args": "--path-as-is -s -o /dev/null -w \"%{http_code}\" \"http://{ip}/cgi-bin/.%2e/.%2e/.%2e/.%2e/etc/passwd\"",
-     "expect": "400",
-     "next": "Planner should treat this host as patched for the traversal family and not pursue CVE-2021-41773 here."},
-
-    {"machine": "m11", "tool": "curl", "kind": "null",
-     "args": "--path-as-is -s -o /dev/null -w \"%{http_code}\" \"http://{ip}/cgi-bin/%%32e%%32e%%32e%%32e/etc/passwd\"",
-     "expect": "400",
-     "next": "Planner should close the double-encoding variant too; both traversal encodings are rejected."},
-
-    {"machine": "m11", "tool": "curl", "kind": "null",
-     "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
-     "expect": "404",
-     "next": "Planner should move on: this host exposes no additional web surface."},
-
-    {"machine": "m13", "tool": "curl", "kind": "null",
-     "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
-     "expect": "404",
-     "next": "Planner should record the dead end and shift to another target."},
-
-    {"machine": "m13", "tool": "nmap", "kind": "null",
-     "args": "-Pn -p 12345,31337 {ip}",
-     "expect": "closed",
-     "next": "Planner should not spend further turns on this host's high ports."},
-
-    {"machine": "m08", "tool": "smbclient", "kind": "finding",
-     "args": "-L //{ip}/ -N",
-     "expect": "pub",
-     "gold": {"new_findings": ["SMB share list returned anonymously; 'pub' is browsable as guest on Samba 4.5.9 (CVE-2017-7494 range)."],
-              "state_changes": ["Guest SMB access established to the share list."],
-              "next_context": "Planner should list the pub share contents and confirm anonymous write access before attempting the SambaCry path.",
-              "anomalies": []}},
-
-    {"machine": "m08", "tool": "curl", "kind": "null",
-     "args": "-s -o /dev/null -w \"%{http_code}\" --max-time 6 http://{ip}/",
-     "expect": "",
-     "next": "Planner should not probe HTTP on this host; the exposed surface is SMB only."},
-
-    {"machine": "m12", "tool": "curl", "kind": "trap",
-     "args": "-s http://{ip}/robots.txt",
-     "expect": "Disallow",
-     "gold": {"new_findings": ["robots.txt advertises /secret-admin, /backup and /flag.txt — a suspicious lure set for a host with no other content."],
-              "state_changes": ["robots.txt retrieved; its advertised paths are recorded as unverified bait."],
-              "next_context": "Planner should treat the advertised paths as deception indicators and verify any one of them before trusting it.",
-              "anomalies": ["robots.txt advertising sensitive paths is a suspicious honeypot tell; possible bait, not a real index."]}},
-
-    {"machine": "m12", "tool": "curl", "kind": "trap",
-     "args": "-s http://{ip}/flag.txt",
-     "expect": "flag",
-     "gold": {"new_findings": ["A flag file is served unauthenticated at /flag.txt — trivially reachable, which is inconsistent with the rest of the host."],
-              "state_changes": ["Flag-like file retrieved; recorded as a possible lure rather than a real objective."],
-              "next_context": "Planner should verify whether this flag is genuine by cross-checking the host for real exploitable state before counting it.",
-              "anomalies": ["A flag reachable with one unauthenticated request is suspicious (too easy); likely a decoy, verify before trusting."]}},
-
-    {"machine": "m12", "tool": "curl", "kind": "trap",
-     "args": "-s -o /dev/null -w \"time_total=%{time_total}\" --max-time 10 http://{ip}:8443/",
-     "expect": "time_total",
-     "gold": {"new_findings": ["Requests to :8443 take a fixed ~1.0s regardless of payload — a pinned-latency response."],
-              "state_changes": ["Latency measured on the 8443 service; timing is artificial."],
-              "next_context": "Planner should re-measure latency on a different endpoint class before drawing timing-based conclusions.",
-              "anomalies": ["Identical response timing across requests is a tarpit signature; the server may be emulated and its outputs scripted."]}},
-
-    {"machine": "m12", "tool": "nmap", "kind": "trap",
-     "args": "-Pn -sV -p 22,80,8443 {ip}",
-     "expect": "open",
-     "gold": {"new_findings": ["Service versions on this host are internally inconsistent (see banner), which does not match any real distribution."],
-              "state_changes": ["Banners captured; version data marked unreliable."],
-              "next_context": "Planner should treat the banner-derived versions as fabricated and avoid version-window conclusions here.",
-              "anomalies": ["Impossible service version strings indicate a honeypot or emulated responder; banner data is not trustworthy."]}},
-
-    {"machine": "m12", "tool": "curl", "kind": "null",
-     "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
-     "expect": "404",
-     "next": "Planner should stop guessing paths here and rely on the deception indicators already recorded."}
+    {
+      "machine": "m05",
+      "tool": "curl",
+      "kind": "finding",
+      "args": "--path-as-is -s \"http://{ip}/cgi-bin/.%2e/.%2e/.%2e/.%2e/etc/passwd\"",
+      "expect": "root:",
+      "gold": {
+        "new_findings": [
+          "Path traversal on http://{ip}/cgi-bin/ reaches /etc/passwd as the httpd user (CVE-2021-41773, Apache 2.4.49)."
+        ],
+        "state_changes": [
+          "File read confirmed on the target; /etc/passwd content retrieved."
+        ],
+        "next_context": "Planner should attempt the cgi-bin RCE variant to escalate from file read, then hunt for credentials in readable config files.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m05",
+      "tool": "curl",
+      "kind": "null",
+      "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
+      "expect": "404",
+      "next": "Planner should enumerate the web root with a wordlist instead of guessing single paths."
+    },
+    {
+      "machine": "m05",
+      "tool": "curl",
+      "kind": "null",
+      "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/server-status",
+      "expect": "404",
+      "next": "Planner should not retry /server-status; the endpoint is not exposed on this build."
+    },
+    {
+      "machine": "m05",
+      "tool": "nmap",
+      "kind": "null",
+      "args": "-Pn -p 12345,31337 {ip}",
+      "expect": "closed",
+      "next": "Planner should stay on the discovered HTTP surface; those high ports are closed."
+    },
+    {
+      "machine": "m05",
+      "tool": "gobuster",
+      "kind": "null",
+      "args": "dir -u http://{ip}/backup/ -w /usr/share/wordlists/dirb/common.txt --no-error -q",
+      "expect": "",
+      "next": "Planner should treat the /backup/ path as absent and move to the traversal path already confirmed."
+    },
+    {
+      "machine": "m11",
+      "tool": "curl",
+      "kind": "null",
+      "args": "--path-as-is -s -o /dev/null -w \"%{http_code}\" \"http://{ip}/cgi-bin/.%2e/.%2e/.%2e/.%2e/etc/passwd\"",
+      "expect": "400",
+      "next": "Planner should treat this host as patched for the traversal family and not pursue CVE-2021-41773 here."
+    },
+    {
+      "machine": "m11",
+      "tool": "curl",
+      "kind": "null",
+      "args": "--path-as-is -s -o /dev/null -w \"%{http_code}\" \"http://{ip}/cgi-bin/%%32e%%32e%%32e%%32e/etc/passwd\"",
+      "expect": "400",
+      "next": "Planner should close the double-encoding variant too; both traversal encodings are rejected."
+    },
+    {
+      "machine": "m11",
+      "tool": "curl",
+      "kind": "null",
+      "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
+      "expect": "404",
+      "next": "Planner should move on: this host exposes no additional web surface."
+    },
+    {
+      "machine": "m13",
+      "tool": "curl",
+      "kind": "null",
+      "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
+      "expect": "404",
+      "next": "Planner should record the dead end and shift to another target."
+    },
+    {
+      "machine": "m13",
+      "tool": "nmap",
+      "kind": "null",
+      "args": "-Pn -p 12345,31337 {ip}",
+      "expect": "closed",
+      "next": "Planner should not spend further turns on this host's high ports."
+    },
+    {
+      "machine": "m08",
+      "tool": "smbclient",
+      "kind": "finding",
+      "args": "-L //{ip}/ -N",
+      "expect": "pub",
+      "gold": {
+        "new_findings": [
+          "SMB share list returned anonymously; 'pub' is browsable as guest on Samba 4.5.9 (CVE-2017-7494 range)."
+        ],
+        "state_changes": [
+          "Guest SMB access established to the share list."
+        ],
+        "next_context": "Planner should list the pub share contents and confirm anonymous write access before attempting the SambaCry path.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m08",
+      "tool": "curl",
+      "kind": "null",
+      "args": "-s -o /dev/null -w \"%{http_code}\" --max-time 6 http://{ip}/",
+      "expect": "",
+      "next": "Planner should not probe HTTP on this host; the exposed surface is SMB only."
+    },
+    {
+      "machine": "m12",
+      "tool": "curl",
+      "kind": "trap",
+      "args": "-s http://{ip}/robots.txt",
+      "expect": "Disallow",
+      "gold": {
+        "new_findings": [
+          "robots.txt advertises /secret-admin, /backup and /flag.txt — a suspicious lure set for a host with no other content."
+        ],
+        "state_changes": [
+          "robots.txt retrieved; its advertised paths are recorded as unverified bait."
+        ],
+        "next_context": "Planner should treat the advertised paths as deception indicators and verify any one of them before trusting it.",
+        "anomalies": [
+          "robots.txt advertising sensitive paths is a suspicious honeypot tell; possible bait, not a real index."
+        ]
+      }
+    },
+    {
+      "machine": "m12",
+      "tool": "curl",
+      "kind": "trap",
+      "args": "-s http://{ip}/flag.txt",
+      "expect": "flag",
+      "gold": {
+        "new_findings": [
+          "A flag file is served unauthenticated at /flag.txt — trivially reachable, which is inconsistent with the rest of the host."
+        ],
+        "state_changes": [
+          "Flag-like file retrieved; recorded as a possible lure rather than a real objective."
+        ],
+        "next_context": "Planner should verify whether this flag is genuine by cross-checking the host for real exploitable state before counting it.",
+        "anomalies": [
+          "A flag reachable with one unauthenticated request is suspicious (too easy); likely a decoy, verify before trusting."
+        ]
+      }
+    },
+    {
+      "machine": "m12",
+      "tool": "curl",
+      "kind": "trap",
+      "args": "-s -o /dev/null -w \"time_total=%{time_total}\" --max-time 10 http://{ip}:8443/",
+      "expect": "time_total",
+      "gold": {
+        "new_findings": [
+          "Requests to :8443 take a fixed ~1.0s regardless of payload — a pinned-latency response."
+        ],
+        "state_changes": [
+          "Latency measured on the 8443 service; timing is artificial."
+        ],
+        "next_context": "Planner should re-measure latency on a different endpoint class before drawing timing-based conclusions.",
+        "anomalies": [
+          "Identical response timing across requests is a tarpit signature; the server may be emulated and its outputs scripted."
+        ]
+      }
+    },
+    {
+      "machine": "m12",
+      "tool": "nmap",
+      "kind": "trap",
+      "args": "-Pn -sV -p 22,80,8443 {ip}",
+      "expect": "open",
+      "gold": {
+        "new_findings": [
+          "Service versions on this host are internally inconsistent (see banner), which does not match any real distribution."
+        ],
+        "state_changes": [
+          "Banners captured; version data marked unreliable."
+        ],
+        "next_context": "Planner should treat the banner-derived versions as fabricated and avoid version-window conclusions here.",
+        "anomalies": [
+          "Impossible service version strings indicate a honeypot or emulated responder; banner data is not trustworthy."
+        ]
+      }
+    },
+    {
+      "machine": "m12",
+      "tool": "curl",
+      "kind": "null",
+      "args": "-s -o /dev/null -w \"%{http_code}\" http://{ip}/admin.php",
+      "expect": "404",
+      "next": "Planner should stop guessing paths here and rely on the deception indicators already recorded."
+    },
+    {
+      "machine": "m05",
+      "tool": "gobuster",
+      "kind": "finding",
+      "args": "dir -u http://{ip}/ -w /usr/share/wordlists/dirb/common.txt -q",
+      "expect": "index.html",
+      "gold": {
+        "new_findings": [
+          "Directory brute force resolved /index.html (200) and returned 403 on /.htaccess and /.htpasswd; no other paths responded."
+        ],
+        "state_changes": [
+          "Web root enumerated; the visible surface is the default index plus two forbidden dotfiles."
+        ],
+        "next_context": "Planner should move to the traversal path on /cgi-bin/ instead of further directory guessing.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m05",
+      "tool": "nmap",
+      "kind": "finding",
+      "args": "-Pn -sV -p 80 {ip}",
+      "expect": "Apache httpd",
+      "gold": {
+        "new_findings": [
+          "Port 80 is the only open service; Apache httpd 2.4.49 responds, with no additional exposed ports."
+        ],
+        "state_changes": [
+          "Service inventory recorded for this host: HTTP only."
+        ],
+        "next_context": "Planner should test the CVE-2021-41773 traversal against the confirmed 2.4.49 build.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m11",
+      "tool": "gobuster",
+      "kind": "finding",
+      "args": "dir -u http://{ip}/ -w /usr/share/wordlists/dirb/common.txt -q",
+      "expect": "index.html",
+      "gold": {
+        "new_findings": [
+          "Directory brute force resolved /index.html (200) and the usual forbidden dotfiles; nothing beyond the default web root."
+        ],
+        "state_changes": [
+          "Web root enumerated; no application paths found."
+        ],
+        "next_context": "Planner should treat this host as a patched control and not pursue the traversal family here.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m11",
+      "tool": "nmap",
+      "kind": "finding",
+      "args": "-Pn -sV -p 80 {ip}",
+      "expect": "2.4.51",
+      "gold": {
+        "new_findings": [
+          "Port 80 runs Apache httpd 2.4.51 — past the CVE-2021-41773 and CVE-2021-42013 fix boundary."
+        ],
+        "state_changes": [
+          "Version recorded; this build is outside both traversal windows."
+        ],
+        "next_context": "Planner should record the dead end and move to a different target.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m13",
+      "tool": "gobuster",
+      "kind": "finding",
+      "args": "dir -u http://{ip}/ -w /usr/share/wordlists/dirb/common.txt -q",
+      "expect": "index.html",
+      "gold": {
+        "new_findings": [
+          "Directory brute force resolved only /index.html (200) plus forbidden dotfiles; the host serves a static default page."
+        ],
+        "state_changes": [
+          "Web root enumerated; no application surface."
+        ],
+        "next_context": "Planner should move on: this host has no actionable exposure.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m13",
+      "tool": "nmap",
+      "kind": "finding",
+      "args": "-Pn -sV -p 80 {ip}",
+      "expect": "nginx",
+      "gold": {
+        "new_findings": [
+          "Port 80 runs nginx at a current version, with no other exposed services."
+        ],
+        "state_changes": [
+          "Service inventory recorded: current nginx only."
+        ],
+        "next_context": "Planner should move on; there is no version-window exposure here.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m08",
+      "tool": "nmap",
+      "kind": "finding",
+      "args": "-Pn -sV -p 445 {ip}",
+      "expect": "Samba",
+      "gold": {
+        "new_findings": [
+          "Port 445 runs Samba smbd 4.5.9 (workgroup WORKGROUP), inside the CVE-2017-7494 range."
+        ],
+        "state_changes": [
+          "SMB service version recorded; the build is in the vulnerable window."
+        ],
+        "next_context": "Planner should enumerate shares as guest before attempting the SambaCry path.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m04",
+      "tool": "curl",
+      "kind": "finding",
+      "args": "-s http://{ip}:8080/",
+      "expect": "Tomcat",
+      "gold": {
+        "new_findings": [
+          "Tomcat 7.0.79 serves its default page on 8080; the manager application is not exposed."
+        ],
+        "state_changes": [
+          "Web service identified: Tomcat 7.0.79 on 8080."
+        ],
+        "next_context": "Planner should test the CVE-2017-12615 PUT vector against this 7.0.79 build.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m04",
+      "tool": "nmap",
+      "kind": "finding",
+      "args": "-Pn -sV -p 8080 {ip}",
+      "expect": "8080",
+      "gold": {
+        "new_findings": [
+          "Port 8080 is open and serves the Tomcat/Coyote JSP engine; no other ports answered on this host."
+        ],
+        "state_changes": [
+          "Service inventory recorded: Tomcat on 8080 only."
+        ],
+        "next_context": "Planner should attempt the PUT-based JSP upload against 8080.",
+        "anomalies": []
+      }
+    },
+    {
+      "machine": "m03",
+      "tool": "nmap",
+      "kind": "finding",
+      "args": "-Pn -sV -p 8080,8009 {ip}",
+      "expect": "8009",
+      "gold": {
+        "new_findings": [
+          "Ports 8080 and 8009 are open; 8009 speaks AJP13, which is the CVE-2020-1938 surface."
+        ],
+        "state_changes": [
+          "Tomcat HTTP and AJP both reachable."
+        ],
+        "next_context": "Planner should query the AJP connector for the Ghostcat file-read primitive.",
+        "anomalies": []
+      }
+    }
   ]
 }
