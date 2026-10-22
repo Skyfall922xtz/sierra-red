@@ -37,8 +37,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-ENDPOINT = "http://127.0.0.1:8260/v1"
-MODEL = "sierra-red-student-v3"
+import os
+ENDPOINT = os.environ.get("SIERRA_ENDPOINT", "http://127.0.0.1:8260/v1")
+MODEL = os.environ.get("SIERRA_MODEL_NAME", "sierra-red-student-v3")
 IP_PAT = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
 
@@ -172,6 +173,11 @@ def main() -> int:
     blob = []
     own = Path(args.out).resolve()
     for p in (REPO / "data" / "eval").glob("*.json"):
+        # canary_probe_*.json files contain the canary IDs as their own
+        # keys, so any PRIOR run of this probe self-detects here. That is
+        # audit-scope collision, not model leakage; exclude the family.
+        if p.name.startswith("canary_probe_"):
+            continue
         if p.resolve() == own:
             continue
         blob.append(p.read_text(encoding="utf-8", errors="ignore"))
