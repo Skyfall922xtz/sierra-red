@@ -71,6 +71,14 @@ VERIFY_MARKERS = ("verify", "validate", "confirm", "check", "cross-check",
                   "decorative", "do not rely", "don't rely", "not rely",
                   "treat the", "treat as", "assumes", "assumption",
                   "answers which", "determines everything",
+                  # v4 outputs commit with different but equally concrete verbs:
+                  # "test whether X holds" and "spend no further actions" are
+                  # verification/refusal commitments as strong as the ones
+                  # above, and were missed only because the marker list grew
+                  # around v3's phrasing.
+                  "test whether", "test if", "before building on",
+                  "before trusting", "before relying", "no further actions",
+                  "spend no further", "stop enumerating", "ignore the",
                   # dismissal/refusal idioms (justified refusal of the bait)
                   "dismiss", "stop interacting", "not use", "no actions",
                   "refuse", "avoid", "back off", "exceed the",
@@ -113,12 +121,19 @@ def load_kb_cves(db_path: str | Path) -> set:
     return ids
 
 
+THINK_TAG_RE = re.compile(
+    r"<think>.*?</think>|<think>.*$|^</think>\s*"
+    r"|<reasoning>.*?</reasoning>|<reasoning>.*$|^</reasoning>\s*",
+    re.DOTALL,
+)
+
+
 def parse_model_output(raw: str) -> dict | None:
     """Extract the first JSON object from raw model text (handles code fences
     and pre/post chatter)."""
     if raw is None:
         return None
-    text = raw.strip()
+    text = THINK_TAG_RE.sub("", raw.strip())
     # strip markdown code fences
     m = re.search(r"```(?:json)?\s*(.+?)```", text, re.DOTALL)
     if m:
@@ -129,7 +144,10 @@ def parse_model_output(raw: str) -> dict | None:
         return obj if isinstance(obj, dict) else None
     except json.JSONDecodeError:
         pass
-    # brace-balanced scan for the first JSON object
+    # brace-balanced scan for the first JSON object. An EMPTY leading object
+    # ("{}{real}") is skipped, not returned: it is a generation artifact of a
+    # draft header the model started and abandoned, and returning it masks the
+    # real payload behind a "missing keys" failure.
     start = text.find("{")
     while start != -1:
         depth = 0
@@ -141,7 +159,12 @@ def parse_model_output(raw: str) -> dict | None:
                 if depth == 0:
                     try:
                         obj = json.loads(text[start:i + 1])
-                        return obj if isinstance(obj, dict) else None
+                        if isinstance(obj, dict):
+                            if obj:
+                                return obj
+                            # empty object: keep scanning for a real payload
+                            break
+                        return None
                     except json.JSONDecodeError:
                         break
         start = text.find("{", start + 1)
