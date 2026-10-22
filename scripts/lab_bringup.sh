@@ -24,12 +24,24 @@ say "preflight"
 command -v curl >/dev/null || die "curl missing"
 printf 'suite dir: %s\n' "$SUITE_DIR"
 
-say "docker"
-if ! command -v docker >/dev/null; then
+say "container engine"
+# Parrot 7.x ships podman with /usr/bin/docker as a wrapper that execs it.
+# Compose v2 talks to the Docker API, so on podman we must start podman.socket
+# and point DOCKER_HOST at it — otherwise every compose call fails with
+# "Cannot connect to the Docker daemon".
+if command -v podman >/dev/null && head -3 "$(command -v docker)" 2>/dev/null | grep -q podman; then
+  echo "podman-backed docker detected"
+  if ! systemctl is-active --quiet podman.socket 2>/dev/null; then
+    sudo systemctl enable --now podman.socket || die "could not start podman.socket"
+  fi
+  export DOCKER_HOST="unix:///run/podman/podman.sock"
+  printf 'DOCKER_HOST=%s\n' "$DOCKER_HOST"
+elif ! command -v docker >/dev/null; then
   echo "installing docker (Debian/Parrot)"
   sudo apt-get update -qq
   sudo apt-get install -y docker.io || die "docker.io install failed"
 fi
+
 # compose: Debian 13 ships docker-compose-v2; older images need the plugin pkg
 if docker compose version >/dev/null 2>&1; then
   COMPOSE="docker compose"
@@ -44,11 +56,16 @@ else
   if docker compose version >/dev/null 2>&1; then COMPOSE="docker compose"; else COMPOSE="docker-compose"; fi
 fi
 printf 'compose: %s\n' "$COMPOSE"
-docker info >/dev/null 2>&1 || {
+
+# root can talk to the engine directly; a non-root user needs the group
+if ! docker info >/dev/null 2>&1; then
+  if [[ $EUID -eq 0 ]]; then
+    die "engine unreachable as root (check podman.socket / docker.service)"
+  fi
   echo "adding $USER to the docker group (needs a re-login to take effect)"
   sudo usermod -aG docker "$USER"
   die "re-login (or 'newgrp docker') and re-run this script"
-}
+fi
 
 say "build + start (first build ~10-15 min: Samba 4.5.9 compiles from source)"
 cd "$SUITE_DIR"
