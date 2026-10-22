@@ -189,3 +189,25 @@ class TestOutputCap(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVersionParsing(unittest.TestCase):
+    """Real nmap appends extrainfo after the version; the register must still
+    recover product+version or the graph's version windows never match."""
+
+    def _services(self, text):
+        state = CorpusSessionState("172.30.0.12", "m05")
+        register_evidence(state, "nmap", text)
+        return [(p, prod, ver) for p, prod, ver in state.services]
+
+    def test_extrainfo_after_version(self):
+        svc = self._services("80       open   http     Apache httpd 2.4.49 (Unix)")
+        self.assertEqual(svc, [(80, "Apache httpd", "2.4.49")])
+
+    def test_plain_product_version(self):
+        svc = self._services("445      open   netbios-ssn Samba smbd 4.5.9")
+        self.assertEqual(svc, [(445, "Samba smbd", "4.5.9")])
+
+    def test_no_version_at_all(self):
+        svc = self._services("22       open   ssh      OpenSSH")
+        self.assertEqual(svc, [(22, "OpenSSH", "")])

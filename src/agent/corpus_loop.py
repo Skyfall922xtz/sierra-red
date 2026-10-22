@@ -71,11 +71,21 @@ def register_evidence(state: SessionState, tool: str, output: str):
     for m in NMAP_TABLE.finditer(output):
         port = int(m.group(1))
         rest = m.group(2).strip()
-        parts = rest.rsplit(" ", 1)
-        if len(parts) == 2 and parts[1][:1].isdigit():
-            prod, ver = parts[0], parts[1]
+        # nmap prints "product version [extrainfo]" — e.g.
+        #   "Apache httpd 2.4.49 (Unix)"   "Microsoft Windows SMB 7"
+        #   "PostgreSQL DB 8.3.x"          "Samba smbd 4.5.9"
+        # So the version is the last token, unless the last token is
+        # parenthetical extrainfo ("(Unix)", "(protocol 2.0)"), which is
+        # skipped. Taking the raw last token gave ('Apache httpd 2.4.49
+        # (Unix)', '') on real output and silently blinded the graph's
+        # version-window matching.
+        tokens = rest.split()
+        while len(tokens) > 1 and tokens[-1].startswith("(") and tokens[-1].endswith(")"):
+            tokens.pop()
+        if len(tokens) >= 2 and tokens[-1][:1].isdigit():
+            prod, ver = " ".join(tokens[:-1]), tokens[-1]
         else:
-            prod, ver = rest, ""
+            prod, ver = " ".join(tokens), ""
         state.add_service(port, prod, ver)
     # detector verdict blocks: nmap script output is consecutive lines
     # starting with "|"; the whole script result is ONE block

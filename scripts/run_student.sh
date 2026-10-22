@@ -49,9 +49,13 @@ fi
 MODEL_WIN="$(cygpath -m "$MODEL")"
 
 echo "[sierra] student model: $MODEL_WIN"
-echo "[sierra] serving on http://localhost:$PORT  (chat: /v1/chat/completions)"
+# SIERRA_HOST=0.0.0.0 exposes the server to the lab VMs (VMnet1); default stays
+# loopback-only so a normal desktop run is not listening on the LAN.
+HOST="${SIERRA_HOST:-127.0.0.1}"
+echo "[sierra] serving on http://$HOST:$PORT  (chat: /v1/chat/completions)"
 exec "$LLAMA_SERVER" \
   -m "$MODEL_WIN" \
+  --host "$HOST" \
   --port "$PORT" \
   -ngl 99 \
   --flash-attn on \
