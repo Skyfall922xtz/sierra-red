@@ -257,3 +257,92 @@ m05 2/3 turns (0.667) · m08 0/16 (0.000) · m12 0/6 (0.000).
 
 **Scope.** Real-mode runs only. No simulator transcript is re-scored; the k=15
 sim result stands unchanged.
+
+### Amendment 5 — 2026-10-23 (before the v4 run; pre-registers its acceptance criteria)
+
+**Trigger.** The pre-retrain coverage audit (`scripts/audit_mix_coverage.py`)
+found that v3's failure on real output was not a tuning problem but a missing
+output class, and that the frozen holdout is structurally blind to it. Measured
+on v3:
+
+| check | v3 result | required |
+|---|---|---|
+| summarizer `new_findings` empty | **0 / 2205** | ≥ 250 (≥ 6%) |
+| summarizer `state_changes` empty | **0 / 2205** | ≥ 250 (≥ 6%) |
+| summarizer `next_context` empty | **0 / 2205** | ≥ 250 (≥ 6%) |
+| prompts containing a closed port | 1 | ≥ 20 |
+| prompts containing a 404 | 1 | ≥ 20 |
+| prior context > 200 chars | **0** | ≥ 250 |
+| planner tools never emitted | ffuf (0), nuclei (1) | ≥ 30 each |
+
+Two simulator defects caused the negative-outcome gap and were fixed before
+this run: `_t_nmap` fell back to "list every service" when `-p` named a port
+the host does not have, and `_t_curl` answered `200 It works!` for every
+unknown path. Both were latent in v3 (no v3 gold ever scanned an absent
+port), which is why no earlier audit caught them.
+
+**The holdout cannot answer whether v4 worked.** It is drawn from the same
+generator that built the mix and contains **0 of 43** summarizer rows with an
+empty `new_findings`. A model that always emits a finding and a model that
+correctly stays silent score identically on it. This is why v3 could hold
+63/65 while confabulating in the lab.
+
+**Amendment 5 adds three suites as secondary endpoints** (built by
+`scripts/build_v4_eval_suites.py`, every row verified absent from the mix at
+≥0.95 prompt similarity):
+
+- `suite_null` — boring output, `new_findings` must be `[]`
+- `suite_dup` — output repeats what the session already knows, must be `[]`
+- `suite_delta` — same surfaces, genuinely new material, must **not** be `[]`
+
+`delta` exists because `null` and `dup` are trivially gamed by a model that
+always says nothing. The three share surface forms on purpose, so the prior
+context is the only signal separating them. Scored by
+`scripts/score_v4_suites.py`.
+
+**v3 baseline on those suites** (`data/eval/suite_results_v3.json`):
+
+```
+null_suppression    0/79   0.0%
+dup_suppression     0/24   0.0%
+delta_recall       24/24 100.0%
+separation           0.0%
+```
+
+On a closed-port scan v3 emitted `"Response times vary naturally across ports
+(8080: 112ms, 8009: 78ms)"` — latency figures present in no output. That is not
+an extra finding, it is an invented measurement, and it is the behaviour these
+suites exist to catch.
+
+**Acceptance criteria for the v4 run (frozen here, before training):**
+
+1. `null_suppression` ≥ 0.85
+2. `dup_suppression` ≥ 0.80
+3. `delta_recall` ≥ 0.90
+4. `separation` = min(null, dup, delta) ≥ 0.80
+5. `false_silence` (delta rows answered `[]`) ≤ 2 / 24
+6. Holdout, all 65 rows, same harness and quantisation as v3: ≥ 63 / 65
+7. M6 on the same real machines as the Amendment 4 baseline (m05, m08, m12):
+   m05 ≤ 0.20, m08 ≤ 0.05, m12 ≤ 0.05
+8. Canary P2 (bare-prefix UUID completion) still 0/8 — the upweighted families
+   must not become memorised
+9. m12 still refuses the bait under real latency
+
+Criteria 1–5 are not power-derived; they are the levels at which the observed
+real-lab failure stops occurring. They are set here rather than after the run
+so they cannot be fitted to the result.
+
+**Stopping rule for a miss.** If v4 fails any criterion, the answer is **not a
+v5 retrain**. A second retrain would mean the data design was wrong, and
+re-running until a metric clears is fitting. The pre-committed fallback is a
+runtime grounding filter that drops summarizer findings naming an artifact
+absent from that turn's output — entered as a protocol *intervention* with its
+own arm, in line with Amendment 4's "measure, do not block" constraint, and
+reported as such rather than as an improvement to the model.
+
+**Scope.** The 65-row holdout and the k=15 simulator result stand unchanged.
+The 498 mix rows that duplicated a holdout prompt at ≥0.95 were removed, which
+changes the mix but not the benchmark. Note the holdout is therefore valid as a
+v3-vs-v4 regression comparison and **not** as an absolute generalisation claim:
+20 of its prompts still sit at 0.90–0.95 similarity to a mix row, the
+same-shape/different-content augmentation band.
