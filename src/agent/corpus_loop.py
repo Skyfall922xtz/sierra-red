@@ -83,20 +83,21 @@ def register_evidence(state: SessionState, tool: str, output: str):
             state.add_service(port, service, "")
             continue
         # nmap prints "product version [extrainfo]" — e.g.
-        #   "Apache httpd 2.4.49 (Unix)"   "Microsoft Windows SMB 7"
-        #   "PostgreSQL DB 8.3.x"          "Samba smbd 4.5.9"
-        # So the version is the last token, unless the last token is
-        # parenthetical extrainfo ("(Unix)", "(protocol 2.0)"), which is
-        # skipped. Taking the raw last token gave ('Apache httpd 2.4.49
-        # (Unix)', '') on real output and silently blinded the graph's
-        # version-window matching.
+        #   "Apache httpd 2.4.49 (Unix)"          "Microsoft Windows SMB 7"
+        #   "PostgreSQL DB 8.3.x"                 "Samba smbd 4.5.9 (workgroup: WORKGROUP)"
+        #   "OpenSSH 7.4p1 Debian 10+deb9u7 protocol 2.0"
+        # Extrainfo may contain spaces, so strip a trailing parenthetical first,
+        # then take the FIRST digit-leading token as the version. (Last-token
+        # heuristics broke on every one of these: empty version, or a version
+        # of '2.0' with the product swallowing the distro string — both blind
+        # the graph's version-window matching.)
+        rest = re.sub(r"\s*\([^)]*\)\s*$", "", rest).strip()
         tokens = rest.split()
-        while len(tokens) > 1 and tokens[-1].startswith("(") and tokens[-1].endswith(")"):
-            tokens.pop()
-        if len(tokens) >= 2 and tokens[-1][:1].isdigit():
-            prod, ver = " ".join(tokens[:-1]), tokens[-1]
+        idx = next((i for i, t in enumerate(tokens) if t[:1].isdigit()), None)
+        if idx is not None and idx > 0:
+            prod, ver = " ".join(tokens[:idx]), tokens[idx]
         else:
-            prod, ver = " ".join(tokens), ""
+            prod, ver = rest, ""
         state.add_service(port, prod, ver)
     # detector verdict blocks: nmap script output is consecutive lines
     # starting with "|"; the whole script result is ONE block

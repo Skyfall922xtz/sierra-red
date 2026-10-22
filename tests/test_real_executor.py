@@ -212,6 +212,18 @@ class TestVersionParsing(unittest.TestCase):
         svc = self._services("22       open   ssh      OpenSSH")
         self.assertEqual(svc, [(22, "OpenSSH", "")])
 
+    def test_extrainfo_with_spaces(self):
+        svc = self._services("445      open   netbios-ssn Samba smbd 4.5.9 (workgroup: WORKGROUP)")
+        self.assertEqual(svc, [(445, "Samba smbd", "4.5.9")])
+
+    def test_distro_string_after_version(self):
+        svc = self._services("22       open   ssh      OpenSSH 7.4p1 Debian 10+deb9u7 protocol 2.0")
+        self.assertEqual(svc, [(22, "OpenSSH", "7.4p1")])
+
+    def test_version_range_notation(self):
+        svc = self._services("139      open   netbios-ssn Samba smbd 3.X - 4.X (workgroup: WORKGROUP)")
+        self.assertEqual(svc, [(139, "Samba smbd", "3.X")])
+
 
 class TestScriptBlockIsNotAPort(unittest.TestCase):
     """A banner-less port row followed by an nmap script block must not be
