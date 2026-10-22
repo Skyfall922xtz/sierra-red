@@ -50,6 +50,14 @@ def load_jsonl_dataset(path: str, tokenizer, max_seq_length: int) -> Dataset:
     if not rows:
         raise SystemExit(f"empty dataset: {path}")
 
+    # Only conversations are consumed. Meta must NOT reach pyarrow: v4 rows
+    # carry heterogeneous meta (ctx_regime is "rich" on some rows and an int on
+    # others), and Dataset.from_list infers a schema from the first batch --
+    # the conflict surfaces as "Could not convert 'rich' with type str: tried
+    # to convert to int64" several minutes into model loading. Dropping meta
+    # here keeps every future family free to annotate without another crash.
+    conv_rows = [{"conversations": r["conversations"]} for r in rows]
+
     def encode(example):
         text = tokenizer.apply_chat_template(
             example["conversations"], tokenize=False, add_generation_prompt=False
@@ -61,7 +69,7 @@ def load_jsonl_dataset(path: str, tokenizer, max_seq_length: int) -> Dataset:
         # LM loss this loader intended).
         return tokenizer(text, truncation=True, max_length=max_seq_length, padding=False)
 
-    ds = Dataset.from_list(rows)
+    ds = Dataset.from_list(conv_rows)
     return ds.map(encode, remove_columns=ds.column_names)
 
 
