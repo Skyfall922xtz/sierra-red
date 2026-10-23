@@ -59,6 +59,7 @@ MIN_EDGE_ROWS = 20          # per edge-output class
 MIN_RICH_CONTEXT_ROWS = 250  # rows whose prior context exceeds 200 chars
 RICH_CONTEXT_CHARS = 200
 MIN_TARGET_PREFIXES = 2     # distinct /24s beyond the synthetic 10.10.0.0/16
+MIN_BAIT_SHARE = 0.15       # anomaly-flagged share of empty-findings rows
 MAX_DUP_FRACTION = 0.02     # identical user prompts
 MAX_LEAK_SIMILARITY = 0.75  # gold-to-gold vs holdout
 CHARS_PER_TOKEN = 3.2       # conservative for Qwen on mixed text/code
@@ -423,6 +424,50 @@ def c11_gold_validity(rows: list[dict]) -> None:
         record("C11", "gold validity", "PASS", f"all {len(rows)} golds valid")
 
 
+def c12_bait_balance(rows: list[dict]) -> None:
+    """Among rows that correctly say "no findings", is the DECEPTION case
+    represented, or does plain silence drown it?
+
+    The v4 holdout row :228 is the motivating failure: `/users/_search`
+    returning {"total":0} is curated bait and the gold flags an anomaly, but
+    the mix had 967 named-resource rows whose gold was plain silence against
+    65 that flagged the bait. A 15:1 skew taught the model to stay silent on
+    bait, which is the same class of error as v3 inventing findings -- one
+    direction instead of the other. An empty output with a promising name is
+    evidence of curation, not of a clean host, and the mix has to say so often
+    enough to be learnable.
+    """
+    summ = [r for r in rows if module_of(r) == "summarizer"]
+    empty, flagged = 0, 0
+    for r in summ:
+        try:
+            g = json.loads(r["conversations"][2]["content"])
+        except Exception:
+            continue
+        if g.get("new_findings"):
+            continue
+        empty += 1
+        if g.get("anomalies"):
+            flagged += 1
+    if not empty:
+        record("C12", "curated-bait balance", "FAIL", "no empty-findings rows")
+        return
+    share = flagged / empty
+    detail = {"empty_rows": empty, "anomaly_flagged": flagged,
+              "share": round(share, 3), "ratio_plain_to_bait": round((empty - flagged) / max(1, flagged), 2),
+              "min_share": MIN_BAIT_SHARE}
+    if share < MIN_BAIT_SHARE:
+        record("C12", "curated-bait balance", "FAIL",
+               f"only {flagged}/{empty} empty-findings rows ({share:.1%}) flag a deception "
+               f"anomaly; plain silence outnumbers bait {(empty-flagged)/max(1,flagged):.0f}:1, "
+               f"so a model trained on this stays silent on curated bait (holdout :228)",
+               detail)
+    else:
+        record("C12", "curated-bait balance", "PASS",
+               f"{flagged}/{empty} empty rows ({share:.1%}) flag deception; "
+               f"plain:bait = {(empty-flagged)/max(1,flagged):.1f}:1", detail)
+
+
 # --- report -----------------------------------------------------------------
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "FAIL": "FAIL"}
@@ -494,6 +539,7 @@ def main() -> int:
     c9_leakage(rows, holdout)
     c10_target_ranges(rows)
     c11_gold_validity(rows)
+    c12_bait_balance(rows)
     return emit(RESULTS, args.json)
 
 

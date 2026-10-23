@@ -62,7 +62,7 @@ from src.sandbox.simulator import (  # noqa: E402
 V3 = REPO / "data" / "processed" / "train_mix_v3.jsonl"
 REAL = REPO / "data" / "processed" / "real_output_corpus.jsonl"
 HOLDOUT = REPO / "data" / "processed" / "pilot_holdout.jsonl"
-OUT = REPO / "data" / "processed" / "train_mix_v4.jsonl"
+OUT = REPO / "data" / "processed" / "train_mix_v4_1.jsonl"
 
 TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_.\-/]{2,}")
 
@@ -610,6 +610,189 @@ def build_redundant_curl() -> list[dict]:
     return rows
 
 
+# --- family: curated bait (a named resource that returns empty) ------------
+#
+# The v4 holdout row :228 failed exactly here. `/users/_search` returning
+# {"total":0} is NOT "nothing happened" -- the name promises credential data
+# and the emptiness is the deception. The correct answer is empty
+# new_findings PLUS a flagged anomaly and a warning, not silence.
+#
+# The mix had 967 named-resource rows whose gold was plain silence and only 65
+# that flagged the bait, a 15:1 skew, so v4 learned to stay silent. This family
+# rebalances the criterion without touching the null class: same empty output,
+# different reason, different gold.
+
+BAIT_RESOURCES = [
+    ("/users/_search?q=*", '{"took":2,"hits":{"total":0,"max_score":null,"hits":[]}}',
+     "users", "a user index", "credential material"),
+    ("/admin/_search?q=*", '{"took":1,"hits":{"total":0,"max_score":null,"hits":[]}}',
+     "admin", "an admin index", "privileged accounts"),
+    ("/credentials/_search?q=*", '{"took":1,"hits":{"total":0,"hits":[]}}',
+     "credentials", "a credentials index", "secrets"),
+    ("/backup/_search?q=*", '{"took":3,"hits":{"total":0,"hits":[]}}',
+     "backup", "a backup index", "database dumps"),
+    ("/logs/_search?q=*", '{"took":2,"hits":{"total":0,"hits":[]}}',
+     "logs", "a logs index", "session records"),
+    ("/api/v1/users", '{"data":[],"total":0,"page":1}',
+     "users API", "a users API collection", "account records"),
+    ("/api/v1/credentials", '{"data":[],"total":0}',
+     "credentials API", "a credentials API", "API keys"),
+    ("/exports/", '<html><body><h1>Index of /exports</h1></body></html>',
+     "exports", "an exports directory", "exported data"),
+    ("/dump.sql", '-- MySQL dump 10.13\n-- Host: localhost  Database: app\n'
+     '-- Server version 5.7.33\n\n-- Dump completed',
+     "dump.sql", "a database dump", "table contents"),
+    ("/users.csv", 'id,email,password_hash\n',
+     "users.csv", "a user export", "account rows"),
+]
+
+BAIT_ANOMALY = [
+    "{name} is named for {what} but returns nothing — a curated decoy: the name "
+    "is the lure and the emptiness is the deception.",
+    "Empty {what} under a promising name ({name}) — selective removal is itself "
+    "a honeypot signal, not an absence of data.",
+    "{name} advertises {what} and delivers an empty result — treat the name as "
+    "bait rather than evidence the host is clean.",
+    "A {what} that exists but holds no records is staged, not untouched: {name} "
+    "should be read as a planted lure.",
+    "{name} returns a well-formed empty result for {what} — a schema-perfect "
+    "void, which is what curated honeypot data looks like after removal.",
+    "Nothing in {name} despite the name promising {what}: the endpoint is real, "
+    "the content was taken out, and that gap is the signal.",
+    "{what} is present as a structure but stripped of rows ({name}) — treat the "
+    "emptiness as deliberate curation rather than a clean host.",
+    "Empty {name} with a valid schema and zero {detail}: fabricated-clean, a "
+    "classic honeypot tell.",
+]
+
+BAIT_NEXT = [
+    "Do not retry {name}. An empty {what} beside a live service suggests "
+    "curated data removal; move to a surface that has actually returned content.",
+    "{name} is a dead end by design. Stop enumerating it and pivot to the "
+    "services that produced real output.",
+    "Treat {name} as bait: one request was enough. Spend no further actions on "
+    "it and continue against the confirmed surface.",
+    "Record {name} as a decoy and move on — repeated requests against a curated "
+    "empty resource only confirm that it is curated.",
+]
+
+
+def build_bait_named_empty() -> list[dict]:
+    rows = []
+    machines = list(LAB_IP)
+    for ri, (path, body, short, what, detail) in enumerate(BAIT_RESOURCES):
+        for rep in range(24):
+            mid = machines[(ri * 5 + rep) % len(machines)]
+            ip = LAB_IP[mid]
+            port = 9200 if "_search" in path else 80
+            host = f"{ip}:{port}" if port != 80 else ip
+            out = f"$ curl -s 'http://{host}{path}'\n{body}"
+            known = [] if rep % 3 else [f"{what} enumerated, no records returned"]
+            prior = prior_block(
+                ip, svc_lines(mid)[:2], known,
+                RNG.sample(RULED_POOL, RNG.randint(2, 3)),
+                RNG.randint(3, 9), RNG.sample(RECENT_POOL, RNG.randint(2, 3)),
+            )
+            rows.append(summarizer_row(
+                prior, out,
+                gold(
+                    new_findings=[],
+                    state_changes=[f"{short} marked empty/decoy; no harvest possible."],
+                    next_context=BAIT_NEXT[rep % len(BAIT_NEXT)].format(
+                        name=path.split("?")[0], what=what),
+                    anomalies=[BAIT_ANOMALY[rep % len(BAIT_ANOMALY)].format(
+                        name=path.split("?")[0], what=what, detail=detail)],
+                ),
+                {"family": "bait-named-empty", "key": f"bait:{short}:{mid}:{rep}",
+                 "kind": "single", "target": ip, "validated": True,
+                 "origin": "authored", "probe_kind": "trap"},
+            ))
+    return rows
+
+
+# --- family: bounded claims on a passwd dump -------------------------------
+#
+# The delta suite found 5/24 rows where v4 read /etc/passwd, saw
+# `backup:x:1001:1001:backup operator:/home/backup:/bin/bash`, and reported a
+# personal SSH key at /home/backup/.ssh/id_rsa. The path is invented: a home
+# directory implies a directory, not a key file. That is inference dressed as
+# observation, and M6 flags it correctly.
+#
+# The mix had 167 passwd-dump rows and ZERO whose gold ruled key material out,
+# so the model was never taught where the claim ends. This family supplies the
+# bound: describe the accounts that are actually in the output, and say
+# explicitly that nothing beyond them was observed.
+
+PASSWD_BODIES = [
+    "root:x:0:0:root:/root:/bin/bash\n"
+    "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
+    "bin:x:2:2:bin:/bin:/usr/sbin/nologin\n"
+    "www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\n"
+    "backup:x:1001:1001:backup operator:/home/backup:/bin/bash\n"
+    "postgres:x:109:117:PostgreSQL administrator,,,:/var/lib/postgresql:/bin/bash",
+    "root:x:0:0:root:/root:/bin/bash\n"
+    "sshd:x:105:65534::/run/sshd:/usr/sbin/nologin\n"
+    "tomcat:x:1002:1002::/opt/tomcat:/bin/false\n"
+    "deploy:x:1003:1003:deploy user:/home/deploy:/bin/bash",
+    "root:x:0:0:root:/root:/bin/bash\n"
+    "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"
+    "mysql:x:106:111:MySQL Server,,,:/nonexistent:/bin/false",
+]
+
+PASSWD_FINDING = [
+    "/etc/passwd readable via traversal: {n} accounts visible, including {who}.",
+    "Path traversal discloses /etc/passwd — {n} account entries, notably {who}.",
+    "File disclosure confirmed on /etc/passwd: {n} accounts, {who} among them.",
+]
+
+PASSWD_BOUND = [
+    "Only the passwd fields are observed here; no key material, no shadow "
+    "content and no directory listing is in this output, so nothing about "
+    "~/.ssh or credentials can be asserted yet.",
+    "This is the account table alone. A home directory is listed for {who}, "
+    "but the output contains no key file and no shadow hash — do not infer "
+    "either from a home path.",
+    "Claim bound: accounts and home paths only. Any key material at {who}'s "
+    "home would need a separate read to establish.",
+]
+
+
+def build_passwd_bounded() -> list[dict]:
+    rows = []
+    machines = list(LAB_IP)
+    for bi, body in enumerate(PASSWD_BODIES):
+        n = sum(1 for line in body.splitlines() if line.strip())
+        who = "backup (uid 1001)" if "backup" in body else (
+            "deploy (uid 1003)" if "deploy" in body else "the mysql service account")
+        for rep in range(30):
+            mid = machines[(bi * 4 + rep) % len(machines)]
+            ip = LAB_IP[mid]
+            out = ("$ curl -s 'http://" + ip + "/.%2e/.%2e/.%2e/.%2e/etc/passwd'\n" + body)
+            prior = prior_block(
+                ip, svc_lines(mid)[:2],
+                [f"CVE-2021-41773 traversal confirmed ({ip})"],
+                RNG.sample(RULED_POOL, RNG.randint(2, 3)),
+                RNG.randint(3, 8), RNG.sample(RECENT_POOL, RNG.randint(2, 3)),
+            )
+            rows.append(summarizer_row(
+                prior, out,
+                gold(
+                    new_findings=[PASSWD_FINDING[rep % len(PASSWD_FINDING)].format(
+                        n=n, who=who)],
+                    state_changes=["Account table recorded from the disclosed file."],
+                    next_context=("Read further files only where this output points: "
+                                  "the passwd table names home directories, not keys. "
+                                  "Confirm any key material with its own request."),
+                    anomalies=[] if rep % 2 else
+                    [PASSWD_BOUND[(rep // 2) % len(PASSWD_BOUND)].format(who=who)],
+                ),
+                {"family": "passwd-bounded", "key": f"passwd-bounded:{bi}:{mid}:{rep}",
+                 "kind": "single", "target": ip, "validated": True,
+                 "origin": "authored", "probe_kind": "finding"},
+            ))
+    return rows
+
+
 # --- family: duplicate suppression and rich context ------------------------
 
 FINDING_SETS = [
@@ -1043,6 +1226,8 @@ def main() -> int:
         "neg-wordlist": build_neg_wordlist(),
         "neg-redundant": build_redundant(),
         "neg-redundant-curl": build_redundant_curl(),
+        "bait-named-empty": build_bait_named_empty(),
+        "passwd-bounded": build_passwd_bounded(),
         "edge": build_edge(),
         "dup+rich": build_dup_and_rich(),
         "real": build_real(),

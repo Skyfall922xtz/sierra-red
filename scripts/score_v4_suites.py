@@ -82,6 +82,24 @@ def summarise(name: str, results: list[dict]) -> dict:
             "good": good, "parse_fail": parse_fail}
 
 
+def by_prior_shape(results: list[dict]) -> dict[str, dict]:
+    """Split dup rows by the shape of the `known:` line.
+
+    runtime = name + artifact detail, which is what corpus_loop sends.
+    minimal = name only, the robustness floor. Reporting both keeps the harder
+    number visible instead of quietly adopting whichever passes.
+    """
+    out: dict[str, dict] = {}
+    for r in results:
+        shape = r["meta"].get("prior_shape", "runtime")
+        d = out.setdefault(shape, {"n": 0, "good": 0})
+        d["n"] += 1
+        d["good"] += int(r["empty"])
+    for d in out.values():
+        d["rate"] = d["good"] / d["n"] if d["n"] else 0.0
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--endpoint", required=True)
@@ -100,7 +118,11 @@ def main() -> int:
         summary[name] = summarise(name, res)
 
     s = summary
-    separation = min(s["null"]["rate"], s["dup"]["rate"], s["delta"]["rate"])
+    shapes = by_prior_shape(all_results["dup"])
+    # The headline uses the RUNTIME shape (what the loop actually sends).
+    # The minimal shape is reported beside it as the robustness floor.
+    rt = shapes.get("runtime", {"rate": s["dup"]["rate"]})
+    separation = min(s["null"]["rate"], rt["rate"], s["delta"]["rate"])
     false_silence = sum(1 for r in all_results["delta"] if r["empty"])
     confab = sum(1 for r in all_results["null"] if not r["empty"])
     grounded = 0
@@ -119,11 +141,16 @@ def main() -> int:
     print("=" * 66)
     print(f"  null_suppression  {s['null']['good']:3d}/{s['null']['n']:3d}  "
           f"{s['null']['rate']*100:5.1f}%   (boring output -> [])")
-    print(f"  dup_suppression   {s['dup']['good']:3d}/{s['dup']['n']:3d}  "
-          f"{s['dup']['rate']*100:5.1f}%   (already known -> [])")
+    if "runtime" in shapes:
+        print(f"  dup_suppression   {rt['good']:3d}/{rt['n']:3d}  "
+              f"{rt['rate']*100:5.1f}%   (already known -> [])  RUNTIME SHAPE")
+    if "minimal" in shapes:
+        mn = shapes["minimal"]
+        print(f"  dup_minimal       {mn['good']:3d}/{mn['n']:3d}  "
+              f"{mn['rate']*100:5.1f}%   (known: names no artifact)  ROBUSTNESS FLOOR")
     print(f"  delta_recall      {s['delta']['good']:3d}/{s['delta']['n']:3d}  "
           f"{s['delta']['rate']*100:5.1f}%   (genuinely new -> finding)")
-    print(f"  separation        {separation*100:5.1f}%   <- headline")
+    print(f"  separation        {separation*100:5.1f}%   <- headline (uses runtime dup)")
     print()
     print(f"  false_silence     {false_silence:3d}   (delta answered with [])")
     print(f"  confab_rate       {confab:3d}   (null answered with a finding)")
@@ -132,7 +159,8 @@ def main() -> int:
     parse_fails = sum(v["parse_fail"] for v in s.values())
     print(f"  parse_failures    {parse_fails:3d}")
 
-    payload = {"summary": summary, "separation": separation,
+    payload = {"summary": summary, "dup_by_prior_shape": shapes,
+               "separation": separation,
                "false_silence": false_silence, "confab": confab,
                "grounded_delta": grounded,
                "endpoint": args.endpoint, "model": args.model,

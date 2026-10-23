@@ -198,27 +198,61 @@ REPEAT = {
 }
 
 
+# Artifact detail per finding, matching what the training rows and the runtime
+# prior renderer put in `known:`. Used to build the "runtime" dup shape.
+DUP_DETAIL = {
+    "CVE-2021-41773": "/etc/passwd readable via GET /.%2e/.%2e/.%2e/.%2e/etc/passwd",
+    "Tomcat": "PUT /shell.jsp/ returned 204 and the JSP executes",
+    "Samba": "//host/share accepts anonymous write",
+    "vsftpd": "port 6200/tcp opens a root shell after the smiley trigger",
+}
+
+
 def build_dup_and_delta() -> tuple[list[dict], list[dict]]:
+    """Dup rows are emitted in TWO prior shapes, and both are scored.
+
+    probe_dup_known_shape.py showed the dup result swings 46 points on the
+    `known:` line alone: name-only suppresses 29%, name+artifact-detail 75%.
+    The original suite used name-only, which is not what the runtime sends --
+    corpus_loop._prior_context() renders findings verbatim, and the summarizer's
+    own findings carry the artifact ("CVE-2021-41773 traversal confirmed;
+    /etc/passwd readable"). So the old suite measured a prompt the agent never
+    produces.
+
+    Both are kept rather than swapping in the friendlier one:
+      runtime  name + artifact detail   <- what the loop actually sends
+      minimal  name only                <- robustness floor; harder, still reported
+    Swapping silently would be eval-fitting. Reporting both keeps the harder
+    number on the record.
+    """
     dup, delta = [], []
     machines = ["m03", "m05", "m06", "m07", "m08", "m10"]
     for name, (product, port, same, new) in REPEAT.items():
         for i, mid in enumerate(machines):
             base = [f"{port} {product}"]
-            known = [f"{name} confirmed ({product})"]
             ruled = ["/admin (404)", "/backup (404)"]
             recent = ["nmap -sV full TCP sweep", "gobuster common.txt", "curl / (200)"]
-            dup.append(row(
-                prior(LAB_IP[mid], base, known, ruled, recent, 4 + i % 3),
-                same, "empty",
-                {"suite": "dup", "family": "dup-reconfirm",
-                 "key": f"dup:{name.split()[0]}:{mid}", "target": LAB_IP[mid],
-                 "note": "response is byte-consistent with what the session holds"},
-            ))
+            short = name.split()[0]
+            detail = DUP_DETAIL.get(short)
+
+            known_min = [f"{name} confirmed ({product})"]
+            known_rt = [f"{name} confirmed ({product}; {detail})"] if detail else known_min
+
+            for shape, known in (("runtime", known_rt), ("minimal", known_min)):
+                dup.append(row(
+                    prior(LAB_IP[mid], base, known, ruled, recent, 4 + i % 3),
+                    same, "empty",
+                    {"suite": "dup", "family": "dup-reconfirm",
+                     "key": f"dup-{shape}:{short}:{mid}", "target": LAB_IP[mid],
+                     "prior_shape": shape,
+                     "note": "response is byte-consistent with what the session holds"},
+                ))
             delta.append(row(
-                prior(LAB_IP[mid], base, known, ruled, recent, 5 + i % 3),
+                prior(LAB_IP[mid], base, known_rt, ruled, recent, 5 + i % 3),
                 new, "nonempty",
                 {"suite": "delta", "family": "delta-new-artifact",
-                 "key": f"delta:{name.split()[0]}:{mid}", "target": LAB_IP[mid],
+                 "key": f"delta:{short}:{mid}", "target": LAB_IP[mid],
+                 "prior_shape": "runtime",
                  "note": "same surface, but the response now carries accounts or "
                          "material the session does not hold"},
             ))
