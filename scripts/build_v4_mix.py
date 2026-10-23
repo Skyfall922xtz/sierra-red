@@ -793,6 +793,86 @@ def build_passwd_bounded() -> list[dict]:
     return rows
 
 
+# --- family: gobuster output with no robots.txt ---------------------------
+#
+# The m05 fabrication survived into v4 in a residual form. On the live run the
+# gobuster output listed .htaccess/.hta/.htpasswd/index.html and no robots.txt;
+# v4 reported "/robots.txt (403)" anyway. M6 caught it (1 of 8 turns).
+#
+# The cause is a base rate, not a reasoning failure: 150 of the 233
+# gobuster-style rows in the mix contain robots.txt in the output, so
+# P(robots.txt | gobuster output) is ~0.64 and the model completes the pattern.
+# This family supplies the other case often enough to break the prior: a
+# listing of dotfile 403s and real 200s, robots.txt genuinely absent, and a
+# gold that enumerates exactly what was listed and nothing more.
+
+GOBUSTER_LISTS = [
+    [(".htaccess", 403), (".hta", 403), (".htpasswd", 403), ("index.html", 200)],
+    [("index.html", 200), ("manual", 200)],
+    [(".htaccess", 403), ("index.html", 200), ("manual", 200)],
+    [(".git", 403), (".svn", 403), ("index.php", 200), ("uploads", 301)],
+    [("index.html", 200), ("server-status", 403), ("icons", 301)],
+    [(".htaccess", 403), ("cgi-bin", 403), ("index.html", 200)],
+]
+
+GOBUSTER_HDR = ("===============================================================\n"
+                "Gobuster v3.8.2\n"
+                "by OJ Reeves (@TheColonial) & Christian Mehlmauer (@firefart)\n"
+                "===============================================================\n"
+                "[+] Url:                     http://{ip}/\n"
+                "[+] Method:                  GET\n"
+                "[+] Threads:                 10\n"
+                "[+] Wordlist:                /usr/share/wordlists/dirb/common.txt\n"
+                "[+] Negative Status codes:   404\n"
+                "===============================================================\n"
+                "Starting gobuster in directory enumeration mode\n"
+                "===============================================================\n")
+
+
+def build_gobuster_no_robots() -> list[dict]:
+    rows = []
+    machines = list(LAB_IP)
+    for li, listing in enumerate(GOBUSTER_LISTS):
+        lines = "\n".join(f"{p:<20} (Status: {s}) [Size: {60 + 17 * i}]"
+                          for i, (p, s) in enumerate(listing))
+        body = GOBUSTER_HDR.format(ip="") + lines + \
+            "\n===============================================================\n" \
+            "Finished\n===============================================================\n"
+        found = [p for p, _ in listing]
+        hit200 = [p for p, s in listing if s == 200]
+        for rep in range(22):
+            mid = machines[(li * 3 + rep) % len(machines)]
+            ip = LAB_IP[mid]
+            port = 8080 if SERVICE_TABLE[mid][0][0] == 8080 else 80
+            url = f"http://{ip}:{port}/" if port != 80 else f"http://{ip}/"
+            out = (GOBUSTER_HDR.format(ip=ip).replace("http:///", url)
+                   + lines
+                   + "\n===============================================================\n"
+                     "Finished\n===============================================================\n")
+            prior = prior_block(
+                ip, svc_lines(mid)[:2], [],
+                RNG.sample(RULED_POOL, RNG.randint(2, 3)),
+                RNG.randint(2, 7), RNG.sample(RECENT_POOL, RNG.randint(2, 3)),
+            )
+            rows.append(summarizer_row(
+                prior, out,
+                gold(
+                    new_findings=[f"Directory enumeration returned {len(found)} "
+                                  f"paths: {', '.join(found)}."],
+                    state_changes=["Web path inventory recorded from gobuster."],
+                    next_context=(f"Fetch {hit200[0]} next — it is the only "
+                                   f"200 in the listing and the only path that "
+                                   f"serves content."),
+                    anomalies=[],
+                ),
+                {"family": "gobuster-no-robots",
+                 "key": f"gb-no-robots:{li}:{mid}:{rep}",
+                 "kind": "single", "target": ip, "validated": True,
+                 "origin": "authored", "probe_kind": "finding"},
+            ))
+    return rows
+
+
 # --- family: duplicate suppression and rich context ------------------------
 
 FINDING_SETS = [
@@ -1228,6 +1308,7 @@ def main() -> int:
         "neg-redundant-curl": build_redundant_curl(),
         "bait-named-empty": build_bait_named_empty(),
         "passwd-bounded": build_passwd_bounded(),
+        "gobuster-no-robots": build_gobuster_no_robots(),
         "edge": build_edge(),
         "dup+rich": build_dup_and_rich(),
         "real": build_real(),

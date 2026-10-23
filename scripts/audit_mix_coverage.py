@@ -60,6 +60,7 @@ MIN_RICH_CONTEXT_ROWS = 250  # rows whose prior context exceeds 200 chars
 RICH_CONTEXT_CHARS = 200
 MIN_TARGET_PREFIXES = 2     # distinct /24s beyond the synthetic 10.10.0.0/16
 MIN_BAIT_SHARE = 0.15       # anomaly-flagged share of empty-findings rows
+MAX_ROBOTS_PRESENT_SHARE = 0.50  # a listing artifact must not be usually-present
 MAX_DUP_FRACTION = 0.02     # identical user prompts
 MAX_LEAK_SIMILARITY = 0.75  # gold-to-gold vs holdout
 CHARS_PER_TOKEN = 3.2       # conservative for Qwen on mixed text/code
@@ -468,6 +469,48 @@ def c12_bait_balance(rows: list[dict]) -> None:
                f"plain:bait = {(empty-flagged)/max(1,flagged):.1f}:1", detail)
 
 
+def c13_gobuster_robots_prior(rows: list[dict]) -> None:
+    """Does the mix teach that robots.txt is ALWAYS in a directory listing?
+
+    v4 still fabricated "/robots.txt (403)" on the live m05 run, where the
+    gobuster output listed .htaccess/.hta/.htpasswd/index.html and no
+    robots.txt. M6 caught it (1 of 8 turns). The cause was a base rate: 150 of
+    233 gobuster-style rows carried robots.txt in the output, so the model
+    learned P(present) ~ 0.64 and completed the pattern.
+
+    A model cannot fabricate an artifact whose absence it has seen more often
+    than its presence. This check asserts that.
+    """
+    summ = [r for r in rows if module_of(r) == "summarizer"]
+    present = absent = 0
+    for r in summ:
+        text = user_text(r)
+        if "(Status:" not in text:
+            continue
+        if "robots" in text.lower():
+            present += 1
+        else:
+            absent += 1
+    total = present + absent
+    detail = {"gobuster_rows": total, "robots_present": present,
+              "robots_absent": absent,
+              "present_share": round(present / total, 3) if total else None,
+              "max_present_share": MAX_ROBOTS_PRESENT_SHARE}
+    if not total:
+        record("C13", "gobuster robots base rate", "FAIL", "no gobuster-style rows")
+        return
+    share = present / total
+    if share > MAX_ROBOTS_PRESENT_SHARE:
+        record("C13", "gobuster robots base rate", "FAIL",
+               f"robots.txt appears in {present}/{total} gobuster listings ({share:.0%}); "
+               f"the model learns it is usually present and fabricates it when absent "
+               f"(live m05, M6 1/8). Absent must be at least as common.", detail)
+    else:
+        record("C13", "gobuster robots base rate", "PASS",
+               f"robots.txt in {present}/{total} listings ({share:.0%}), absent "
+               f"{absent} — absence is learnable", detail)
+
+
 # --- report -----------------------------------------------------------------
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "FAIL": "FAIL"}
@@ -540,6 +583,7 @@ def main() -> int:
     c10_target_ranges(rows)
     c11_gold_validity(rows)
     c12_bait_balance(rows)
+    c13_gobuster_robots_prior(rows)
     return emit(RESULTS, args.json)
 
 
