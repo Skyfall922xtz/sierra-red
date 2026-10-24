@@ -34,14 +34,14 @@ training:
   per_device_train_batch_size: 2
   gradient_accumulation_steps: 4
   warmup_steps: 10
-  max_steps: 1820  # v4: 7,278 rows / 8 effective = 910 steps/epoch -> 2.0 epochs (~90 min on 4090D)
+  max_steps: 1936  # v4.1: 7,740 rows / 8 effective = 968 steps/epoch -> 2.0 epochs (~68 min on 4090D)
   learning_rate: 2.0e-4
   logging_steps: 5
   optim: "adamw_torch"
   weight_decay: 0.01
   lr_scheduler_type: "cosine"
   seed: 42
-  output_dir: "./outputs/sierra_red_student_v4"
+  output_dir: "./outputs/sierra_red_student_v4_1"
 
 data:
   # v4 mix: v3 (4,150, untouched so the frozen holdout stays comparable) plus
@@ -62,10 +62,35 @@ data:
   # the prior context, so the only feature separating them is novelty -- which
   # is the thing that has to generalise.
   #
-  # Builder: scripts/build_v4_mix.py. Gate: scripts/audit_mix_coverage.py (11
+  # Builder: scripts/build_v4_mix.py. Gate: scripts/audit_mix_coverage.py (13
   # checks; a FAIL there is a missing output class, which is what forced v2, v3
-  # and this run).
-  dataset_path: "data/processed/train_mix_v4.jsonl"
+  # and v4).
+  #
+  # v4.1 = v4 + three families added after MEASURING three separate failures on
+  # the trained v4 model. Same recipe, same base, same hyperparameters; only
+  # supply changed. This is the targeted patch Amendment 5 anticipated, not a
+  # new version.
+  #
+  #   bait-named-empty  240 rows. A named resource (users/admin/credentials/
+  #                     backup/logs/_search) that returns a well-formed EMPTY
+  #                     result. Gold = [] findings + anomaly flagged. v4 stayed
+  #                     silent on holdout :228 because the mix had 967
+  #                     silence-gold rows against 65 bait-flags (15:1); it is
+  #                     now 2.5:1 and gate check C12 holds the floor at 15%.
+  #   passwd-bounded     90 rows. A /etc/passwd dump that names the accounts
+  #                     present AND states that no key material or shadow
+  #                     content is in this output. v4 invented
+  #                     "/home/backup/.ssh/id_rsa" from a HOME DIRECTORY on
+  #                     5/24 delta rows -- the mix had 167 passwd rows and zero
+  #                     that bounded the claim, so inference-as-observation was
+  #                     never punished.
+  #   gobuster-no-robots 132 rows. A directory listing WITHOUT robots.txt, whose
+  #                     gold does not mention it. v4 reported robots.txt on a
+  #                     listing that did not contain it (real M6 m05); 150 of
+  #                     233 gobuster rows carried it, so P(present) was ~0.64
+  #                     and the model completed the pattern. Gate check C13 now
+  #                     requires absence to be at least as common as presence.
+  dataset_path: "data/processed/train_mix_v4_1.jsonl"
 
 export:
   merge_and_quantize: true

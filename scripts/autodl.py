@@ -20,10 +20,14 @@ import sys
 
 import paramiko
 
-HOST = "connect.cqa1.seetacloud.com"
-PORT = 18617
-USER = "root"
-KEY_PATH = r"C:\Users\asus\.ssh\id_autodl"
+# A new AutoDL instance gets a new host/port (and usually a new root password),
+# so these read from the environment first. Pointing the helper at a fresh box
+# should be `SIERRA_BOX=host:port python autodl.py run ...`, never a code edit.
+_BOX = os.environ.get("SIERRA_BOX", "connect.cqa1.seetacloud.com:18617")
+HOST, _, _PORT = _BOX.partition(":")
+PORT = int(_PORT or 22)
+USER = os.environ.get("SIERRA_BOX_USER", "root")
+KEY_PATH = os.environ.get("SIERRA_BOX_KEY", r"C:\Users\asus\.ssh\id_autodl")
 # Windows path, not /tmp: this runs under the Windows interpreter, where /tmp
 # resolves to C:\tmp and not to the Git Bash temp directory.
 CREDS = os.path.join(os.environ.get("TEMP", r"C:\Users\asus\AppData\Local\Temp"),
