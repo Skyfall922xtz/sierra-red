@@ -64,13 +64,17 @@ for key_path in [("model", "base_model_path"), ("model", "max_seq_length"),
         cur = cur[k]
     check(f"key {'.'.join(key_path)}", ok, "" if ok else "missing")
 
-# expected rows: distill_corpus 3000 + pilot_corpus 220 (the 65-row holdout
-# was carved from the pilot pool: 255 hand-authored minus 35 moved to holdout)
-# — train_mix.jsonl must equal this; counted dynamically from the data file:
-n_rows_expected = sum(1 for line in (REPO / "data/processed/train_mix.jsonl").open(encoding="utf-8") if line.strip())
-n_rows_declared = 3220  # 3000 distill + 220 pilot-train (35 pilot rows -> holdout)
-check("row count matches declared split", n_rows_expected == n_rows_declared,
-      f"{n_rows_expected} rows (declared {n_rows_declared})")
+# Row count comes from the dataset the CONFIG points at, never a hardcoded
+# total. This check used to pin 3,220 rows and read train_mix.jsonl regardless
+# of `data.dataset_path`, so from v2 onward it reported two FAILUREs against a
+# perfectly correct config. A preflight that cries wolf on the right answer is
+# worse than no preflight: it is the last guard before a paid GPU run, and the
+# only lesson it taught was to ignore it.
+mix_path = REPO / cfg["data"]["dataset_path"]
+n_rows_expected = (sum(1 for line in mix_path.open(encoding="utf-8") if line.strip())
+                   if mix_path.exists() else 0)
+check("configured dataset exists", mix_path.exists(),
+      f"{cfg['data']['dataset_path']} -> {n_rows_expected} rows")
 bs = cfg["training"]["per_device_train_batch_size"]
 ga = cfg["training"]["gradient_accumulation_steps"]
 steps_per_epoch = n_rows_expected / (bs * ga)
@@ -87,8 +91,11 @@ check("grad checkpointing on (24G fit)", bool(cfg["lora"]["use_gradient_checkpoi
 
 # ---------------------------------------------------------------- 2. data
 section("2. Training data")
-mix_path = REPO / cfg["data"]["dataset_path"]
-check("train_mix.jsonl exists", mix_path.exists(), str(mix_path))
+# mix_path / n_rows_expected were resolved above from the config, so this
+# section validates the file the run will actually read.
+check("dataset is not the frozen holdout",
+      "holdout" not in mix_path.name,
+      mix_path.name)
 rows = [json.loads(l) for l in mix_path.read_text(encoding="utf-8").splitlines() if l.strip()]
 check("row count", len(rows) == n_rows_expected, f"{len(rows)} rows (expected {n_rows_expected})")
 

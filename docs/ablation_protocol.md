@@ -346,3 +346,59 @@ changes the mix but not the benchmark. Note the holdout is therefore valid as a
 v3-vs-v4 regression comparison and **not** as an absolute generalisation claim:
 20 of its prompts still sit at 0.90–0.95 similarity to a mix row, the
 same-shape/different-content augmentation band.
+
+### Amendment 6 — 2026-10-24 (after the v4 run; instrument corrections, no model change)
+
+This amendment records **changes to measuring instruments**, not to the model,
+made after seeing v4's result. They are written down here rather than applied
+silently because each one moves a number that criterion 1–9 is scored on.
+
+**(a) Parser could not see the model's answer.** 31 of 65 v4 holdout outputs
+began with a Qwen3 closing reasoning tag (`... reasoning> \n\n {...}`), and one
+contained an abandoned draft object (`{}{...}`) that the brace scan returned
+instead of the real payload. `parse_model_output` now strips think/reasoning
+tags and skips empty leading objects. v4 scored **58/65 before, 61/65 after**.
+Both arms were rescored under the fixed parser — v3 stayed at 63/65 — so the
+v3-vs-v4 comparison is symmetric and the 61 is the number of record.
+
+**(b) The dup suite was scoring a prompt the runtime never sends.** v4 scored
+6/24 (25%) against criterion 2 (≥0.80). `scripts/probe_dup_known_shape.py`
+held the 24 rows and the tool output fixed and varied only the `known:` line:
+
+| prior shape | v4 suppressed |
+|---|---|
+| name only — *what the suite emitted* | 7/24 · 29.2% |
+| name + artifact detail — *what training used* | 18/24 · 75.0% |
+| detail + "already recorded this session" | 15/24 · 62.5% |
+
+A 46-point swing from wording alone. `_prior_context()` renders session
+findings verbatim, artifact included, so the suite was testing a shape the
+deployed agent does not produce. Rows are now emitted in **both** shapes and
+scored in two columns: `dup_suppression` (runtime shape) is the criterion-2
+number; `dup_minimal` (name only) is published as a robustness floor and is
+**not** a gate.
+
+**v3 was re-baselined on the same dual-shape instrument** to check that this
+change did not manufacture the improvement. It did not — v3 scores **0/24 at
+both shapes**:
+
+```
+              null        dup-runtime   dup-minimal   delta     separation
+v3          0/79   0.0%    0/24   0.0%   0/24   0.0%   24/24 100%    0.0%
+v4         79/79 100.0%   24/24 100.0%   6/24  25.0%   24/24 100%  100.0%
+```
+
+**(c) A regression this instrument had not been reading.** Re-baselining v3
+exposed that `grounded_delta` — the share of delta findings whose named
+artifact actually appears in that turn's output — is **24/24 (100%) for v3 but
+19/24 (79.2%) for v4**. Five rows, all CVE-2021-41773, reported
+`/home/backup/.ssh/id_rsa` after seeing only `/home/backup` in a passwd dump: a
+home directory promoted to a key file. v4 traded "invents findings everywhere"
+for "reports the right finding but sometimes over-infers from it". This is
+recorded as a **newly measured endpoint**, not as a criterion that v4 passed —
+it had no pre-registered gate because v3 never failed it. The v4.1 mix adds a
+`passwd-bounded` family (90 rows) against it.
+
+**Not changed:** criteria 1, 3, 5, 6, 7, 8, 9; the 65-row holdout; every gate
+threshold. Criterion 6 (holdout ≥63/65) is **missed by v4 at 61/65** and is
+reported as a miss.
