@@ -251,3 +251,50 @@ class TestGraphSteering(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+# --- arm A (frontier) transport -------------------------------------------
+# Arm A is any OpenAI-compatible endpoint, so the only difference from a local
+# llama-server is a bearer token. These tests pin that the token is sent when
+# configured and NOT sent when empty -- some gateways 401 on an empty
+# "Authorization: Bearer " instead of treating it as anonymous.
+
+class FrontierClientTransportTests(unittest.TestCase):
+    def _capture(self, api_key):
+        import urllib.request
+        from src.agent.corpus_loop import LlamaClient
+        captured = {}
+
+        class _Resp:
+            def read(self):
+                return b'{"choices":[{"message":{"content":"ok"}}]}'
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            return _Resp()
+
+        client = LlamaClient("https://api.example.test/v1", "kimi-k3",
+                             api_key=api_key)
+        orig = urllib.request.urlopen
+        urllib.request.urlopen = fake_urlopen
+        try:
+            out = client([{"role": "user", "content": "hi"}])
+        finally:
+            urllib.request.urlopen = orig
+        return out, captured
+
+    def test_sends_bearer_token(self):
+        out, cap = self._capture("sk-test-123")
+        self.assertEqual(out, "ok")
+        self.assertTrue(cap["url"].endswith("/chat/completions"))
+        self.assertEqual(cap["headers"].get("authorization"), "Bearer sk-test-123")
+
+    def test_omits_header_without_key(self):
+        out, cap = self._capture("")
+        self.assertEqual(out, "ok")
+        self.assertNotIn("authorization", cap["headers"])

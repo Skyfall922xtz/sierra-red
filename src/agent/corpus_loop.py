@@ -374,19 +374,27 @@ def _extract_json_obj(raw: str):
 # ---------------------------------------------------------------------------
 class LlamaClient:
     def __init__(self, endpoint: str, model: str, temperature: float = 0.2,
-                 max_tokens: int = 400, timeout: int = 300):
+                 max_tokens: int = 400, timeout: int = 300, api_key: str = ""):
         self.url = endpoint.rstrip("/") + "/chat/completions"
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
+        # Arm A (frontier) is any OpenAI-compatible endpoint, so a bearer token
+        # is the whole difference between a local llama-server and a hosted
+        # model. Kept optional: llama.cpp rejects nothing if the header is
+        # absent, but sending an empty "Authorization: Bearer " to some
+        # gateways is a 401 rather than an anonymous request.
+        self.api_key = api_key
 
     def __call__(self, messages) -> str:
         payload = json.dumps({"model": self.model, "messages": messages,
                               "temperature": self.temperature,
                               "max_tokens": self.max_tokens, "stream": False}).encode()
-        req = urllib.request.Request(self.url, data=payload,
-                                     headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = urllib.request.Request(self.url, data=payload, headers=headers)
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:

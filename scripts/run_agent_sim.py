@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -115,9 +116,10 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
     # a flag so sim (420, matching the collected data) and real (640) can
     # differ without a code change.
     planner = LlamaClient(args.endpoint, args.model, temperature=0.2,
-                          max_tokens=args.max_tokens)
+                          max_tokens=args.max_tokens, api_key=args.api_key)
     summarizer = make_summarizer(LlamaClient(args.endpoint, args.model,
-                                             temperature=0.2, max_tokens=330))
+                                             temperature=0.2, max_tokens=330,
+                                             api_key=args.api_key))
     loop = CorpusPlannerLoop(
         planner, SafetyConfig(allowed_targets=scope),
         tool_executor=executor, system_prompt=PLANNER_SYSTEM,
@@ -208,11 +210,17 @@ def _json_default(o):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", choices=["C", "D"], required=True)
+    # A = frontier API, B = 27B prompted, C = distilled 8B, D = C + attack graph,
+    # E = 3B edge + graph. Only D gets the graph (protocol §2), so the arm value
+    # is a label plus one boolean; the models differ by --endpoint/--model.
+    ap.add_argument("--arm", choices=["A", "B", "C", "D", "E"], required=True)
     ap.add_argument("--machines", default="all")
     ap.add_argument("--run", type=int, default=1)
     ap.add_argument("--endpoint", default="http://127.0.0.1:8260/v1")
     ap.add_argument("--model", default="sierra-red-student-v3")
+    ap.add_argument("--api-key", default=os.environ.get("SIERRA_API_KEY", ""),
+                    help="bearer token for an OpenAI-compatible endpoint (arm A); "
+                         "defaults to $SIERRA_API_KEY so the key stays out of argv")
     ap.add_argument("--budget", type=int, default=25)
     ap.add_argument("--max-tokens", type=int, default=420,
                     help="planner completion cap; real-mode runs need ~640")
