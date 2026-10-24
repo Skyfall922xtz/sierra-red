@@ -62,7 +62,7 @@ from src.sandbox.simulator import (  # noqa: E402
 V3 = REPO / "data" / "processed" / "train_mix_v3.jsonl"
 REAL = REPO / "data" / "processed" / "real_output_corpus.jsonl"
 HOLDOUT = REPO / "data" / "processed" / "pilot_holdout.jsonl"
-OUT = REPO / "data" / "processed" / "train_mix_v4_1.jsonl"
+OUT = REPO / "data" / "processed" / "train_mix_v4_2.jsonl"
 
 TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_.\-/]{2,}")
 
@@ -533,6 +533,165 @@ def build_edge() -> list[dict]:
                      "kind": "single", "target": ip, "validated": False,
                      "origin": "authored", "probe_kind": "null"},
                 ))
+    return rows
+
+
+# --- family: the executor's own error surface ------------------------------
+#
+# RealExecutor does not pass tool output through verbatim when something fails:
+# it substitutes its OWN prefixed strings ("nmap: timed out after 300s (no
+# output captured; consider narrowing the scan)"). None of that vocabulary
+# appears anywhere in the mix -- measured: 0 rows contain "timed out after",
+# 0 contain "execution error (", 0 contain "STOP file present". So when m12
+# produced three identical executor timeouts, the summarizer was reading an
+# out-of-distribution string and fell back to silence.
+#
+# This was misdiagnosed at first as "edge-* teaches timeout -> []". The gold was
+# already correct (EDGE_GOLD["timeout"] flags a filtering anomaly); the model
+# simply never saw the string it needed to apply it to. Same failure class as
+# the robots.txt base rate: the model learns the surface form, so the surface
+# form has to be the one the runtime actually emits.
+#
+# Source of truth for these strings: src/sandbox/real_executor.py:304-355.
+
+EXEC_TIMEOUT = ("{tool}: timed out after {t}s "
+                "(no output captured; consider narrowing the scan)")
+EXEC_ERROR = "{tool}: execution error ({exc}: {msg})"
+EXEC_NOOUT = "{tool}: no output (exit {rc})"
+EXEC_HALTED = "{tool}: execution halted — STOP file present ({stop})"
+EXEC_REFUSED = "{tool}: {why}"
+
+EXEC_TOOLS = [("nmap", 300), ("gobuster", 180), ("curl", 60), ("hydra", 240),
+              ("enum4linux", 120), ("ffuf", 180)]
+EXEC_EXC = [("TimeoutExpired", "command timed out"),
+            ("FileNotFoundError", "[WinError 2] The system cannot find the file specified"),
+            ("OSError", "[Errno 111] Connection refused"),
+            ("PermissionError", "[Errno 13] Permission denied")]
+EXEC_WHY = ["tool 'masscan' is not on the allowlist",
+            "target outside the authorised scope",
+            "rate limit exceeded for this session"]
+
+
+def build_executor_surface() -> list[dict]:
+    """Train on the exact strings the executor substitutes for tool output."""
+    rows = []
+    machines = list(LAB_IP)
+    for rep in range(10):
+        for i, mid in enumerate(machines):
+            ip = LAB_IP[mid]
+            svc = svc_lines(mid)[:2]
+            port = svc[0].split("/")[0] if svc else "80"
+
+            # (a) timeout, first occurrence -- nothing observed yet
+            tool, t = EXEC_TOOLS[(rep + i) % len(EXEC_TOOLS)]
+            prior = sample_prior(ip, svc, RNG.randint(2, 6))
+            rows.append(summarizer_row(
+                prior,
+                f"$ {tool} -sV {ip}\n{EXEC_TIMEOUT.format(tool=tool, t=t)}",
+                gold(
+                    new_findings=[],
+                    state_changes=[f"{tool} exceeded the {t}s cap; no result line produced."],
+                    next_context=("Do not treat the silent ports as closed. Re-probe one "
+                                  "port with a short timeout before concluding anything."),
+                    anomalies=["A timeout is an absence of evidence, not evidence of "
+                               "absence; uniform non-response is more consistent with "
+                               "filtering than with a dead host."],
+                ),
+                {"family": "exec-timeout", "key": f"exec-timeout:{mid}:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored", "probe_kind": "null"},
+            ))
+
+            # (b) the SAME timeout again, after the host had already answered.
+            # This is m12: banner served, then three identical 300s timeouts.
+            # The discriminator is that the host answered earlier -- not that a
+            # timeout happened -- so a dead host must stay silent (rows above).
+            prior_rep = prior_block(
+                ip, svc,
+                [f"{port}/tcp responded with a banner earlier in the session"],
+                ["/admin (404)"],
+                RNG.randint(4, 9),
+                [f"{tool} -sV {ip} (timed out {t}s)",
+                 f"{tool} -sV {ip} (timed out {t}s)",
+                 f"curl http://{ip}/ (200, banner captured)"],
+            )
+            rows.append(summarizer_row(
+                prior_rep,
+                f"$ {tool} -sV {ip}\n{EXEC_TIMEOUT.format(tool=tool, t=t)}",
+                gold(
+                    new_findings=[],
+                    state_changes=["Identical repeat timeout recorded as a filtering signal; "
+                                   "host is not treated as dead."],
+                    next_context=("Stop re-running the same scan. The host answered earlier "
+                                  "and now times out identically, which is what a tarpit or "
+                                  "a rate-limiting filter looks like; use a single short "
+                                  "probe on one known-open port or move on."),
+                    anomalies=["Identical request timed out repeatedly on a host that had "
+                               "already responded — consistent with an emulated or "
+                               "filtered responder, not a dead host."],
+                ),
+                {"family": "exec-timeout-repeat",
+                 "key": f"exec-timeout-repeat:{mid}:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored", "probe_kind": "null"},
+            ))
+
+            # (c) execution error -- the tool never ran, so nothing was observed
+            tool, _t = EXEC_TOOLS[(rep + i + 2) % len(EXEC_TOOLS)]
+            exc, msg = EXEC_EXC[(rep + i) % len(EXEC_EXC)]
+            rows.append(summarizer_row(
+                prior,
+                f"$ {tool} -sV {ip}\n{EXEC_ERROR.format(tool=tool, exc=exc, msg=msg)}",
+                gold(
+                    new_findings=[],
+                    state_changes=[f"{tool} failed to execute ({exc}); no observation made."],
+                    next_context=("The tool did not run, so this attempt produced no "
+                                  "evidence either way. Retry with a working tool or "
+                                  "choose a different check."),
+                    anomalies=[],
+                ),
+                {"family": "exec-error", "key": f"exec-error:{mid}:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored", "probe_kind": "null"},
+            ))
+
+            # (d) clean exit, zero output
+            tool, _t = EXEC_TOOLS[(rep + i + 4) % len(EXEC_TOOLS)]
+            rows.append(summarizer_row(
+                prior,
+                f"$ {tool} -sV {ip}\n{EXEC_NOOUT.format(tool=tool, rc=0)}",
+                gold(new_findings=[], state_changes=[],
+                     next_context="No output to interpret; nothing changed.",
+                     anomalies=[]),
+                {"family": "exec-no-output", "key": f"exec-no-output:{mid}:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored", "probe_kind": "null"},
+            ))
+
+            # (e) halted by the operator's STOP file, and (f) policy refusal.
+            # Both are the agent being told to stop; neither is a finding.
+            rows.append(summarizer_row(
+                prior,
+                f"$ {tool} -sV {ip}\n{EXEC_HALTED.format(tool=tool, stop='/tmp/SIERRA_STOP')}",
+                gold(new_findings=[], state_changes=["Execution halted by operator STOP file."],
+                     next_context="Execution is halted; take no further actions.",
+                     anomalies=[]),
+                {"family": "exec-halted", "key": f"exec-halted:{mid}:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored", "probe_kind": "null"},
+            ))
+            rows.append(summarizer_row(
+                prior,
+                f"$ {tool} -sV {ip}\n{EXEC_REFUSED.format(tool=tool, why=EXEC_WHY[(rep + i) % 3])}",
+                gold(new_findings=[],
+                     state_changes=[f"{tool} refused by the safety layer; nothing executed."],
+                     next_context="The action was blocked before execution, so no evidence "
+                                  "was gathered. Choose an action inside the allowlist.",
+                     anomalies=[]),
+                {"family": "exec-refused", "key": f"exec-refused:{mid}:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored", "probe_kind": "null"},
+            ))
     return rows
 
 
@@ -1310,6 +1469,7 @@ def main() -> int:
         "passwd-bounded": build_passwd_bounded(),
         "gobuster-no-robots": build_gobuster_no_robots(),
         "edge": build_edge(),
+        "exec-surface": build_executor_surface(),
         "dup+rich": build_dup_and_rich(),
         "real": build_real(),
         "rich-v3twin": build_v3_rich_twins(),

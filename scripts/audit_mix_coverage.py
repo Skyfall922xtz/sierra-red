@@ -542,6 +542,46 @@ def emit(results: list[dict], as_json: bool) -> int:
     return 1 if fails else 0
 
 
+
+
+# --- C14: the executor's own error vocabulary -------------------------------
+# RealExecutor substitutes its own strings for failed tool calls. None of them
+# appeared in the mix before v4.2 (measured 0 rows for "timed out after",
+# "execution error (", "STOP file present"), which is why m12's three identical
+# executor timeouts came back as empty summaries: the summarizer met an
+# out-of-distribution surface and fell back to silence. The gold was never the
+# problem -- the string was.
+EXEC_SURFACE_STRINGS = {
+    "timed out after": 100,      # includes the repeat-after-response tarpit class
+    "execution error (": 80,
+    "no output (exit": 80,
+    "STOP file present": 80,
+}
+
+
+def c14_executor_surface(rows: list[dict]) -> None:
+    """Every executor error string the runtime emits must appear in training."""
+    summ = [r for r in rows if module_of(r) == "summarizer"]
+    counts = {s: 0 for s in EXEC_SURFACE_STRINGS}
+    for r in summ:
+        text = user_text(r)
+        for s in counts:
+            if s in text:
+                counts[s] += 1
+    missing = {s: (counts[s], need) for s, need in EXEC_SURFACE_STRINGS.items()
+               if counts[s] < need}
+    detail = {"counts": counts, "required": EXEC_SURFACE_STRINGS}
+    if missing:
+        record("C14", "executor error surface coverage", "FAIL",
+               f"under-covered: {missing}. The summarizer cannot recognise an "
+               f"executor failure it has never read; m12's tarpit is discarded "
+               f"as silence for exactly this reason.", detail)
+    else:
+        record("C14", "executor error surface coverage", "PASS",
+               f"all {len(counts)} executor strings present "
+               f"({', '.join(f'{s!r}:{n}' for s, n in counts.items())})", detail)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -584,6 +624,7 @@ def main() -> int:
     c11_gold_validity(rows)
     c12_bait_balance(rows)
     c13_gobuster_robots_prior(rows)
+    c14_executor_surface(rows)
     return emit(RESULTS, args.json)
 
 
