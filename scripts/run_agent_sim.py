@@ -64,6 +64,25 @@ def _lab_scope(lab: dict) -> list[str]:
             if isinstance(v, str) and "/" in v]
 
 
+def _served_model(endpoint: str) -> str:
+    """Ask the endpoint which model it is actually serving.
+
+    `--model` is a label the caller types; it is not evidence. The label can be
+    stale (the CLI default still says v3), or simply wrong for the port. Asking
+    the server is the only way to know what answered, and it is what makes a
+    transcript attributable later.
+    """
+    import urllib.request
+    try:
+        url = endpoint.rstrip("/") + "/models"
+        with urllib.request.urlopen(url, timeout=10) as fh:
+            data = json.load(fh)
+        models = data.get("models") or []
+        return models[0].get("name", "") if models else ""
+    except Exception:
+        return ""
+
+
 def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
     """One protocol run. backend=sim uses the seeded simulator; backend=real
     drives the live lab through RealExecutor (same execute() interface, so the
@@ -157,6 +176,16 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
         "arm": arm, "machine": machine["id"], "name": machine["name"],
         "planted": machine["planted"], "terminal": machine["terminal"],
         "seed": seed, "run": run, "budget": args.budget,
+        # Provenance. Without this the k=15 C/D comparison (2026-10-21) cannot
+        # be attributed to a checkpoint: its 390 transcripts record arm, machine
+        # and seed but not the model, so "which student produced this?" is
+        # unanswerable from the artifacts. `served` is what the endpoint
+        # actually reported at run time, which is the value that catches a
+        # stale server on the port -- the failure mode that once had 8091
+        # serving v3 while an eval believed it was talking to something else.
+        "model": {"requested": args.model, "served": getattr(args, "_served_model", ""),
+                  "endpoint": args.endpoint, "backend": args.backend,
+                  "transport": args.transport, "max_tokens": args.max_tokens},
         "wall_seconds": round(time.time() - t0, 1),
         "llm_calls": sum(1 for r in records) + sum(1 for r in records if r["executed"]),
         "turns_used": len(records),
@@ -198,6 +227,18 @@ def main() -> int:
     ap.add_argument("--ssh-password", default="")
     ap.add_argument("--ssh-key", default="")
     args = ap.parse_args()
+
+    # Record what answers, not just what was asked for. Both names are kept:
+    # `requested` is a display label, `served` is whatever the endpoint reported,
+    # and they legitimately differ in form (a label vs a .gguf filename). So this
+    # prints the served name rather than warning on the difference -- a warning
+    # that fires on every honest run is one people learn to ignore.
+    args._served_model = _served_model(args.endpoint)
+    if args._served_model:
+        print(f"[run] endpoint serves {args._served_model}")
+    else:
+        print(f"[warn] could not query {args.endpoint}/models; served model unknown",
+              file=sys.stderr)
 
     machines = load_machines()
     if args.machines != "all":
