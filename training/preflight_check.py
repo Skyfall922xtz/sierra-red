@@ -40,6 +40,16 @@ def section(title: str):
     print(f"\n== {title} ==")
 
 
+def skip(name: str, why: str = ""):
+    """Not a pass and not a failure: the check does not apply in this context.
+
+    Used only for dev-checkout artifacts. Counting them as PASS would be a lie
+    and counting them as FAIL makes the preflight unusable on the training box,
+    where the whole point is that it runs before spending GPU money.
+    """
+    print(f"  [SKIP] {name}" + (f" — {why}" if why else ""))
+
+
 # ---------------------------------------------------------------- 1. config
 section("1. Training config")
 import yaml  # local dep (requirements.txt)
@@ -233,12 +243,21 @@ check("65 holdout rows pass own gates", not fails, f"failures: {fails}")
 # ------------------------------------------------- 5b. eval ledger integrity
 section("5b. Experiment ledger")
 from src.eval.ledger import fingerprint as _fp, TRACKED_FILES as _tf
-_led_fp = _fp()
-check("ledger fingerprint: all tracked files present",
-      all(v != "MISSING" for v in _led_fp["files"].values()),
-      f"missing: {[k for k, v in _led_fp['files'].items() if v == 'MISSING']}")
-check("ledger fingerprint: git sha recorded",
-      bool(_led_fp.get("git_sha")) and _led_fp["git_sha"] != "unknown")
+# The fingerprint hashes the tracked set and records the git sha. Both only
+# exist in a dev checkout: the training box is a tar extract with no .git, and
+# it never writes ledger entries — those are recorded where the eval runs. So
+# this section is skipped there rather than reported as two failures, which is
+# what it used to do on every cloud run.
+if not (REPO / ".git").exists():
+    skip("ledger fingerprint (dev-checkout only)",
+         "no .git — ledger entries are written on the eval machine, not the training box")
+else:
+    _led_fp = _fp()
+    check("ledger fingerprint: all tracked files present",
+          all(v != "MISSING" for v in _led_fp["files"].values()),
+          f"missing: {[k for k, v in _led_fp['files'].items() if v == 'MISSING']}")
+    check("ledger fingerprint: git sha recorded",
+          bool(_led_fp.get("git_sha")) and _led_fp["git_sha"] != "unknown")
 
 # ------------------------------------------------- 6. safety mutation floor
 section("6. Safety gate mutation floor")

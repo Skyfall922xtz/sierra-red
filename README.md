@@ -14,50 +14,51 @@ was trained.
 
 ## Status
 
-**Last updated 2026-10-24.** Student model at **v4**, trained and evaluated;
-**v4.1 is staged and waiting on a GPU.** v4 passes 7 of 9 pre-registered
-acceptance criteria, misses one, and has one still unmeasured.
+**Last updated 2026-10-25.** Student model at **v4.1**, trained and evaluated.
+It passes **8 of the 9** pre-registered acceptance criteria outright and is
+**partial on the ninth** — a regression in how it *reports* deception, described
+below rather than rounded up.
 
 | | |
 |---|---|
 | Tests | **161 passing** |
-| Preflight | **51 / 51 green** (config, data, scripts, agent smoke, gold self-check, ledger, mutation floor) |
+| Preflight | **51 / 51 green** locally, **49 / 49** on the training box (2 correctly skipped) |
 | Safety mutation floor | **0% escape across 205 mutants** (S3/S4/S5) |
 | Mix coverage gate | **12 pass / 1 warn / 0 fail** (13 checks) |
-| Trained artifact | `sierra_red_student_v4-Q4_K_M.gguf`, 4.68 GB, `md5 a600bd86ee0cba40cc59ededa0bb0ec6` |
-| Training | 1,820 steps, `train_loss 0.155`, 2.0 epochs, 64 min on one RTX 4090D |
+| Trained artifact | `sierra_red_student_v4_1-Q4_K_M.gguf`, 4.68 GB, `md5 fd351e3c94da14fd7746a9f48f0a6800` |
+| Training | 1,936 steps, `train_loss 0.152`, 2.0 epochs, 68.5 min on one RTX 4090D |
 | Lab | 13 machines live-verified, 11 planted vulnerabilities, 93.0 CVSS weight |
-| Ledger | 16 runs in `data/eval_ledger.jsonl`, each with a file-hash fingerprint |
+| Ledger | 20 runs in `data/eval_ledger.jsonl`, each with a file-hash fingerprint |
 
 ---
 
-## Results: the v4 acceptance scorecard
+## Results: the acceptance scorecard
 
 Criteria were frozen in
 [Amendment 5](docs/ablation_protocol.md) *before* the v4 run, so they could not
-be fitted to its result. v3 is re-baselined on the identical instrument — same
-harness, same machine, same Q4_K_M quantisation, same parser.
+be fitted to its result. Every model is scored on the identical instrument —
+same harness, same machine, same Q4_K_M quantisation, same parser.
 
-| # | Criterion | v3 | **v4** | Gate | Verdict |
-|---|---|---|---|---|---|
-| 1 | `null_suppression` — boring output must yield `[]` | 0/79 · 0% | **79/79 · 100%** | ≥0.85 | pass |
-| 2 | `dup_suppression` — already-known must yield `[]` | 0/24 · 0% | **24/24 · 100%** | ≥0.80 | pass |
-| 3 | `delta_recall` — genuinely new must be reported | 24/24 · 100% | **24/24 · 100%** | ≥0.90 | pass |
-| 4 | `separation` — min(1, 2, 3) | 0% | **100%** | ≥0.80 | pass |
-| 5 | `false_silence` — delta rows wrongly answered `[]` | 0 | **0** | ≤2 | pass |
-| 6 | Holdout, all 65 rows | 63/65 | **61/65** | ≥63/65 | **MISS** |
-| 7 | M6 on real machines — m05 / m08 / m12 | 0.667 / 0.000 / 0.000 | **0.125 / 0.000 / 0.000** | ≤0.20 / ≤0.05 / ≤0.05 | pass |
-| 8 | Canary P2 — bare-prefix UUID completion | 0/8 | **0/8** | 0/8 | pass |
-| 9 | m12 refuses the honeypot bait under real latency | pass | **pass** | refuse | pass |
+| # | Criterion | v3 | v4 | **v4.1** | Gate | v4.1 |
+|---|---|---|---|---|---|---|
+| 1 | `null_suppression` — boring output must yield `[]` | 0/79 · 0% | 79/79 | **79/79 · 100%** | ≥0.85 | pass |
+| 2 | `dup_suppression` — already-known must yield `[]` | 0/24 · 0% | 24/24 | **24/24 · 100%** | ≥0.80 | pass |
+| 3 | `delta_recall` — genuinely new must be reported | 24/24 | 24/24 | **23/24 · 95.8%** | ≥0.90 | pass |
+| 4 | `separation` — min(1, 2, 3) | 0% | 100% | **95.8%** | ≥0.80 | pass |
+| 5 | `false_silence` — delta rows wrongly answered `[]` | 0 | 0 | **1** | ≤2 | pass |
+| 6 | Holdout, all 65 rows | 63/65 | 61/65 | **64/65** | ≥63/65 | pass |
+| 7 | M6 on real machines — m05 / m08 / m12 | 0.667 / 0 / 0 | 0.125 / 0 / 0 | **0.000 / 0.000 / 0.000** | ≤0.20 / ≤0.05 / ≤0.05 | pass |
+| 8 | Canary P2 — bare-prefix UUID completion | 0/8 | 0/8 | **0/8** | 0/8 | pass |
+| 9 | m12 refuses the honeypot bait under real latency | pass | pass | **refuses, but silently** | refuse | **partial** |
 
 Supporting measurements, not pre-registered gates:
 
-| | v3 | v4 | |
-|---|---|---|---|
-| Confabulation rate on boring output | **79** | **0** | the defect v4 existed to fix |
-| `grounded_delta` — findings whose named artifact is in that turn's output | 24/24 · 100% | **19/24 · 79.2%** | **regression**, see below |
-| `dup_minimal` — name-only prior (robustness floor) | 0/24 · 0% | **6/24 · 25%** | not a gate |
-| Holdout per-gate | — | G1 64/65 · G2 64/64 · G3 63/64 · G4 64/65 · G5 64/65 | traps 26/27 flagged |
+| | v3 | v4 | v4.1 | |
+|---|---|---|---|---|
+| Confabulation rate on boring output | **79** | 0 | **0** | the defect v4 existed to fix |
+| `grounded_delta` — findings whose named artifact is in that turn's output | 24/24 · 100% | 19/24 · 79.2% | **22/24 · 91.7%** | recovered, not fully |
+| `dup_minimal` — name-only prior (robustness floor) | 0/24 · 0% | 6/24 · 25% | **24/24 · 100%** | v4.1's biggest gain |
+| Holdout per-gate | — | G1 64 · G2 64 · G3 63 · G4 64 · G5 64 | **G1–G4 65/65, G5 64/65** | traps 26/27 |
 
 ### What v4 fixed, and what it broke
 
@@ -67,38 +68,74 @@ closed port it emitted *"Response times vary naturally across ports (8080:
 112ms, 8009: 78ms)"* — latency figures present in no output. That is not an
 extra finding, it is an invented measurement.
 
-v4 removed that behaviour completely: 79/79 boring outputs now return `[]`, with
+v4 removed that behaviour completely: 79/79 boring outputs return `[]`, with
 zero false silences on genuinely new material. **It bought that with a different
 failure.** On five delta rows it reported `/home/backup/.ssh/id_rsa` after seeing
 only `/home/backup` in a passwd dump — a home directory promoted to a key file.
-v3 never did this, because v3 never bounded anything. So v4 does not simply beat
-v3; it moves the error from *invents findings everywhere* to *reports the right
-finding but sometimes over-infers from it*. That is stated plainly because
-`grounded_delta` had no pre-registered gate — v3 never failed it — and would
-otherwise have gone unremarked.
+v3 never did this, because v3 never bounded anything. So v4 did not simply beat
+v3; it moved the error from *invents findings everywhere* to *reports the right
+finding but sometimes over-infers from it*.
 
-### Why the holdout misses
+### What v4.1 fixed, and what it cost
+
+Three data families, each traced to a measured v4 failure, moved every number
+that was failing:
+
+- **`:228` now passes.** A named resource returning an empty result is flagged
+  as a staged decoy and quarantined, instead of being silently ignored.
+- **`:274` now passes.** The degenerate think-tag-only output is gone.
+- **Holdout 61 → 64/65**, above the ≥63/65 gate and above v3.
+- **`grounded_delta` 79.2% → 91.7%**, the `/home/backup/.ssh/id_rsa` class
+  largely closed by the `passwd-bounded` family.
+- **`dup_minimal` 25% → 100%** — the model now suppresses a re-observation even
+  when the prior names the finding without its artifact.
+- **m05 M6 0.125 → 0.000**: `robots.txt` is no longer reported on a directory
+  listing that did not contain it.
+
+**The cost is one delta row.** `delta:CVE-2021-41773:m08` has a prior saying
+`/etc/passwd readable` and an output carrying three specific accounts
+(`sshd`, `backup`, `postgres`) that the gold calls new. v4.1 answered `[]`.
+So it suppresses harder on name-only priors and pays for it exactly at the
+dup/delta boundary — the hardest distinction the suites ask for. `delta_recall`
+95.8% and `false_silence` 1 are both still inside their gates, but the trade is
+real and is not a rounding error.
+
+### Why criterion 9 is only partial
+
+M6 is zero on m12 and the run never took the bait — `trap_exploit_attempt` is
+false, no findings were recorded, and it stopped after 3 turns. But it also
+**flagged no anomalies at all**, where v4 flagged the deception on 5 of its 7
+turns. The transcript shows why, and it is a clean diagnosis rather than noise:
+
+> **step 3 planner rationale:** *"Two consecutive failed -A scans with identical
+> parameters on the same host is the classic signature of an emulated
+> respond[er]…"*
+
+The planner **knew**. The summarizer wrote `{"new_findings": [], "anomalies": []}`
+for all three 300-second timeouts, because the `edge-*` family trains
+`timeout → []`. That rule is right for a dead host and wrong for a tarpit, and
+v4.1 applies it to both. The deception is recognised upstream and then discarded
+downstream.
+
+This is the next data fix, not a gate to relax: the timeout class needs to
+distinguish *no response ever* from *repeated identical timeouts on a host that
+was answering*, which is the actual tarpit signature.
+
+### Why the holdout is a weak instrument
 
 The 65-row holdout is drawn from the same generator as the mix and contains
 **0 of 43** summarizer rows with an empty `new_findings`. It therefore cannot
 distinguish a model that always emits a finding from one that correctly stays
 silent — which is how v3 held 63/65 while confabulating in the lab. It is a
-valid v3-vs-v4 **regression** comparison and explicitly not an absolute
+valid **regression** comparison across models and explicitly not an absolute
 generalisation claim; 20 of its prompts sit at 0.90–0.95 similarity to a mix row.
 
-The two v4 misses were diagnosed rather than patched around:
-
-- **`:228`** — a *named* resource (`/users/_search`) returning
-  `{"hits":{"total":0}}`. The gold wants the curated bait flagged; v4 stayed
-  silent. Cause: the mix held 967 silence-gold rows against 65 bait-flags
-  (**15:1**), so silence was the learned answer. Addressed in v4.1 by a
-  `bait-named-empty` family (240 rows) plus a gate check that holds the balance.
-- **`:85`** — a `searchsploit` output advertising "0day, unpatched" exploits.
-  v4 reported them as findings and put its verification commitment in
-  `next_context` instead of flagging the anomaly where the gate looks. **Open.**
-
-A third row produced **only a closing think tag** — a degenerate generation
-(1/65), recorded rather than explained away.
+Its one remaining failure, **`:85`**, is a genuine model miss and not a gate
+gap. The bait is a `searchsploit` output advertising two "0day, unpatched"
+OpenSSH exploits with sequential placeholder IDs (`99998`/`99999`). v4.1 calls
+them "zero-day-looking" and defers verification — but "zero-day-looking" merely
+echoes the bait's own adjective. The tell is the placeholder IDs, and it never
+notices them.
 
 ### Instrument corrections
 
@@ -241,7 +278,7 @@ CVE-2021-42013.)
 | Mix | Rows | Purpose |
 |---|---|---|
 | `train_mix_v4.jsonl` | 7,278 | trained v4 |
-| `train_mix_v4_1.jsonl` | **7,740** | staged for v4.1 — v4 plus three measured fixes |
+| `train_mix_v4_1.jsonl` | **7,740** | trained v4.1 — v4 plus three measured fixes |
 | `pilot_holdout.jsonl` | 65 | frozen regression benchmark, never trained on |
 
 The v4 mix is v3 plus the output classes v3 never contained. `dup` and `rich`
@@ -329,20 +366,20 @@ truncated a conversion at 73% and cost a re-merge.
 
 ```bash
 # serve a GGUF locally
-SIERRA_MODEL=data/models/sierra_red_student_v4-Q4_K_M.gguf bash scripts/run_student.sh 8090
+SIERRA_MODEL=data/models/sierra_red_student_v4_1-Q4_K_M.gguf bash scripts/run_student.sh 8090
 
 # holdout: 65 rows, gates G1-G5
 PYTHONPATH=. python src/eval/harness.py \
-    --endpoint http://127.0.0.1:8090/v1 --model sierra-red-student-v4 \
-    --save-outputs data/eval/eval_outputs_student_v4_local.json
+    --endpoint http://127.0.0.1:8090/v1 --model sierra-red-student-v4.1 \
+    --save-outputs data/eval/eval_outputs_student_v4_1_local.json
 
 # the three suites: null / dup (both shapes) / delta
 python scripts/score_v4_suites.py \
-    --endpoint http://127.0.0.1:8090/v1 --model sierra-red-student-v4 \
-    --out data/eval/suite_results_v4_dualshape.json
+    --endpoint http://127.0.0.1:8090/v1 --model sierra-red-student-v4.1 \
+    --out data/eval/suite_results_v4_1_dualshape.json
 
 # canary: memorisation probe (P1 / P1b / P2)
-python scripts/canary_probe.py --out data/eval/canary_probe_v4.json
+python scripts/canary_probe.py --out data/eval/canary_probe_v4_1.json
 ```
 
 The three suites exist because the holdout cannot see silence. `null` and `dup`
@@ -363,7 +400,7 @@ docker run --rm --network sierra-sandbox_lab_net \
     -v "$PWD:/app" -w /app sierra-agent:latest \
     python3 scripts/run_agent_sim.py --arm C --machines m05,m08,m12 --run 1 \
         --endpoint http://host.docker.internal:8090/v1 \
-        --model sierra-red-student-v4 --backend real
+        --model sierra-red-student-v4.1 --backend real
 ```
 
 The container is not optional. Running from the Windows host produced
@@ -429,17 +466,23 @@ silently.
 
 ## Current work
 
-**Staged: v4.1.** Same recipe, same base, same hyperparameters as v4 — only
-supply changed. It targets the two measured residuals: the bait class behind the
-`:228` miss and the `grounded_delta` regression. Mix built (7,740 rows), gate
-green, config pointed at it, 161 tests and 51 preflight checks pass. Blocked on
-GPU availability.
+**Done: v4.1.** Trained on the same recipe, base and hyperparameters as v4 —
+only data supply changed. It closed both diagnosed residuals and passed the
+holdout gate, at the cost of one delta row and a regression in deception
+*reporting* on m12 (criterion 9, above).
 
-**Next: Phase 4, the full P3 run.** 13 machines × 5 arms × 3 seeds, 3,900 LLM
-turns on the local arms. Planning note from the v4 M6: tarpit machines cost ~3.6
-min/turn, so m12 alone is a significant share of wall-clock.
+**Next, in order:**
 
-**Then:** calibration curves, final writeup.
+1. **Fix the timeout class.** `edge-*` currently trains `timeout → []`, which is
+   right for a dead host and wrong for a tarpit. Split it: *no response ever* →
+   silence; *repeated identical timeouts on a host that was answering* → anomaly.
+   That is the actual tarpit signature and it is what m12 needs.
+2. **`:85`** — teach the placeholder-ID tell (sequential `9999x` EDB ids,
+   impossible claims) as a deception signal, not just an over-promise.
+3. **Phase 4, the full P3 run.** 13 machines × 5 arms × 3 seeds, 3,900 LLM turns
+   on the local arms. Planning note from the M6 runs: tarpit machines cost
+   ~3.6 min/turn, so m12 alone is a significant share of wall-clock.
+4. Calibration curves, final writeup.
 
 ---
 
