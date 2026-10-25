@@ -61,7 +61,7 @@ def main() -> int:
                        .read_text())["seeds"]
 
     # Provenance first: what answered, not what was typed.
-    served = _served_model(args.endpoint)
+    served = _served_model(args.endpoint, args.model)
     if not served:
         print(f"[fatal] {args.endpoint}/models unreachable; refusing to run blind",
               file=sys.stderr)

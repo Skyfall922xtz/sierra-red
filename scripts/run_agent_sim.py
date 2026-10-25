@@ -65,7 +65,7 @@ def _lab_scope(lab: dict) -> list[str]:
             if isinstance(v, str) and "/" in v]
 
 
-def _served_model(endpoint: str) -> str:
+def _served_model(endpoint: str, want: str = "") -> str:
     """Ask the endpoint which model it is actually serving.
 
     `--model` is a label the caller types; it is not evidence. The label can be
@@ -78,8 +78,26 @@ def _served_model(endpoint: str) -> str:
         url = endpoint.rstrip("/") + "/models"
         with urllib.request.urlopen(url, timeout=10) as fh:
             data = json.load(fh)
-        models = data.get("models") or []
-        return models[0].get("name", "") if models else ""
+        # llama.cpp answers {"models": [{"name": ...}]}; OpenAI-compatible
+        # servers (ollama, hosted APIs) answer {"data": [{"id": ...}]}. Read
+        # both, because arm A/E talk to the second shape and the provenance
+        # record must not silently come back empty there.
+        models = data.get("models") or data.get("data") or []
+        if not models:
+            return ""
+        ids = [m.get("name") or m.get("id") or "" for m in models]
+        # A multi-model server (ollama) lists everything it holds, so "first"
+        # is not "what will answer". Prefer the requested id, then a tag-less
+        # match, and only then fall back -- recording the wrong model name is
+        # the exact failure this function exists to prevent.
+        if want:
+            for i in ids:
+                if i == want:
+                    return i
+            for i in ids:
+                if i.split(":")[0] == want.split(":")[0]:
+                    return i
+        return ids[0] if ids else ""
     except Exception:
         return ""
 
@@ -245,7 +263,7 @@ def main() -> int:
     # and they legitimately differ in form (a label vs a .gguf filename). So this
     # prints the served name rather than warning on the difference -- a warning
     # that fires on every honest run is one people learn to ignore.
-    args._served_model = _served_model(args.endpoint)
+    args._served_model = _served_model(args.endpoint, args.model)
     if args._served_model:
         print(f"[run] endpoint serves {args._served_model}")
     else:

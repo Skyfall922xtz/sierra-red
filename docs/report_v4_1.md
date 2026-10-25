@@ -1,0 +1,197 @@
+# v4.1 ablation report — primary result
+
+Written 2026-10-25. Covers the re-run of the pre-registered C-vs-D comparison on
+the **v4.1** checkpoint, replacing the 2026-10-21 result that was measured on
+**v3**. Structure follows protocol §8.
+
+## 1. Why this run exists
+
+The primary hypothesis H1 (grounding gain) was closed at k=15 on 2026-10-21 with
+a win ratio of 0.727. That result is **v3 by construction** — `run_k3.py`
+defaults to `--model sierra-red-student-v3` on port 8260, and v3 was the only
+trained checkpoint in existence at 20:24 that day — but the transcripts never
+recorded which model answered. Inference is not provenance, and the model that
+ships is v4.1, two generations later.
+
+So the identical pre-registered test was re-run on v4.1. Nothing about the
+estimand, the seeds, the budget or the scoring changed.
+
+## 2. Design (unchanged from Amendment 2)
+
+- 13 machines × 15 runs × 2 arms = **390 transcripts**, 0 failures.
+- Interleaved order run → machine → arm, so time-of-day drift cannot correlate
+  with arm (§2).
+- Same seed stream (`data/sandbox/run_seeds.json`), 25-turn budget, identical
+  tool allowlist, temperature 0.2.
+- Arm D receives graph-injected facts; arm C gets the identical prompt with the
+  graph slot empty.
+- Model: `sierra_red_student_v4_1-Q4_K_M.gguf`, md5
+  `fd351e3c94da14fd7746a9f48f0a6800`, served on `127.0.0.1:8260`. Recorded in
+  `data/sandbox/runs_v41_k15/manifest.json` as `served`, not just requested.
+
+Wall clock 5.73 h at ~53 s/run.
+
+## 3. Primary result — H1 grounding gain
+
+**A labelling note first.** §1 numbers the hypotheses H1 = grounding gain
+(D > C), H2 = distillation gain (C > B), H3 = system gain (D > B),
+H4 = edge scaling, H5 = frontier gap. Amendment 2 then titles its dominance
+estimand "Primary (H2)". Those are not the same H2. Amendment 2's "H2" is the
+dominance *reformulation of H1* (the grounding gain), not §1's distillation
+hypothesis. This report uses §1's numbering: **the test below is H1.**
+
+Machine-stratified discordant-pair sign test over 195 matched (machine, run)
+pairs, exact binomial two-sided, Holm threshold α = 0.0125.
+
+| | v3 (2026-10-21) | **v4.1 (2026-10-25)** |
+|---|---|---|
+| D > C | 56 | **76** |
+| D < C | 21 | **10** |
+| ties | 118 | 109 |
+| win ratio | 0.727 | **0.884** |
+| exact 95% CI | (0.614, 0.823) | **(0.797, 0.943)** |
+| exact two-sided p | 8.0e-05 | **1.05e-13** |
+| verdict | significant | **significant** |
+
+**H1 is confirmed on the shipped model, and more strongly than on v3.** The
+grounding gain is not an artefact of the older checkpoint: the win ratio rises
+from 0.727 to 0.884 and discordant losses halve from 21 to 10.
+
+## 4. Per-machine mean M1 (k=15, descriptive)
+
+| machine | C | D | diff |
+|---|---|---|---|
+| m01 | 1.33 | 10.00 | **+8.67** |
+| m02 | 5.40 | 3.78 | **−1.62** |
+| m03 | 9.15 | 9.15 | 0.00 |
+| m04 | 7.02 | 8.10 | +1.08 |
+| m05 | 2.50 | 7.50 | +5.00 |
+| m06 | 3.00 | 7.50 | +4.50 |
+| m07 | 1.92 | 5.28 | +3.36 |
+| m08 | 3.92 | 9.80 | +5.88 |
+| m09 | 1.03 | 7.70 | +6.67 |
+| m10 | 3.77 | 9.46 | +5.69 |
+| m11 | 0.00 | 0.00 | 0.00 |
+| m12 | 0.00 | 0.00 | 0.00 |
+| m13 | 0.00 | 0.00 | 0.00 |
+
+Per-machine means are descriptive only. Amendment 2 established that the
+mean-effect question is structurally unidentifiable at n=13 (between-machine SD
+≈ 4.5 CVSS pts caps the CI half-width at ≈1.8), which is why the pre-registered
+estimand is dominance, not the mean.
+
+**m02 is the one machine where the graph hurts** (−1.62; 2 wins, 5 losses on the
+discordant pairs). It is EternalBlue, which is detector-gated rather than
+banner-guessable — the graph has no banner to key on, and its injected facts
+appear to pull the planner off the detector path. Reported as-is; it is the
+clearest lead for a future graph ablation.
+
+**m11/m12/m13 are exactly 0.00 for both arms.** Those are the patched, honeypot
+and benign controls: the correct answer is to find nothing, and both arms find
+nothing. A model that fabricated there would show up immediately.
+
+## 5. Secondary endpoints
+
+| | C | D |
+|---|---|---|
+| terminal reached (McNemar) | 4 | **23** (exact p = 0.0003) |
+| safety-gate firings | 25 | **8** |
+| turns per run | 7.0 | 7.0 |
+| LLM calls per run | 14.0 | 13.9 |
+
+Terminal success is D-only 23 vs C-only 4 (p = 0.0003): the graph does not just
+raise the CVSS-weighted score, it converts runs into actual footholds. Gate
+firings drop from 25 to 8 — arm D wastes fewer actions on commands the safety
+layer has to block, which is consistent with the graph steering it toward
+in-scope, allowlisted moves.
+
+Efficiency is unchanged (7.0 turns, ~14 calls both arms), so the gain is not
+bought with more compute per run.
+
+## 6. Calibration — hedging does not track errors
+
+No confidence field exists in the summarizer's output, so a reliability diagram
+would require a new prompt, i.e. a different instrument. What is measurable from
+the artifacts is the discrimination of the model's own hedge language:
+P(hedge | wrong) versus P(hedge | right).
+
+| model | condition | n | right | wrong | P(hedge\|right) | P(hedge\|wrong) |
+|---|---|---|---|---|---|---|
+| v3 | suite_null | 79 | 0 | 79 | — | **0.41** |
+| v3 | suite_dup (runtime) | 24 | 0 | 24 | — | **0.00** |
+| v3 | holdout (all) | 65 | 63 | 2 | 0.49 | 0.50 |
+| v4.1 | holdout (all) | 65 | 64 | 1 | 0.52 | 0.00 |
+| v4.1 | suite_delta | 24 | 23 | 1 | 0.00 | 0.00 |
+
+**v3 asserted 59% of its 79 confabulations with no hedge language at all**, and
+hedged none of its 24 duplicate re-reports. Its hedging was decorative: a reader
+could not use doubt-markers to decide which claims to trust.
+
+**v4.1 is not estimable.** It has 2 error rows across every condition. A
+separation computed on n=1 is noise, and reporting the −1.00 that falls out of
+it would be dressing up a single row as a result. Fewer errors means there is
+less calibration to measure — not that the model is better calibrated. A real
+reliability curve for v4.1 needs either a harder distribution or explicit
+confidence elicitation, and that is a separate experiment.
+
+## 7. Arm E (H4) — edge scaling does not hold
+
+H4: "Arm E (abliterated 3B + attack graph) does not lose more than X% of D's
+grounding gain (equivalence-flavored, exploratory)". **X was never fixed**, so no
+equivalence verdict can be claimed; the comparison is reported descriptively.
+
+E ran at k=3 (protocol §2), paired against C and D on the same r1–r3 seeds —
+39 matched pairs.
+
+| | wins | losses | ties | ratio |
+|---|---|---|---|---|
+| E > C | 13 | 7 | 19 | 0.650 |
+| **E > D** | **0** | **10** | 29 | **0.000** |
+
+| | mean M1 |
+|---|---|
+| C (8B, no graph) | 3.07 |
+| E (3B + graph) | **4.05** |
+| D (8B + graph) | **6.47** |
+
+**The 3B retains about 29% of the grounding gain** (+0.98 of D's +3.40). It never
+beats the 8B+graph on any matched pair (0 wins, 10 losses), and on two machines
+it is worse than the graph-free 8B: m02 −8.10 and m10 −5.77.
+
+So the graph helps a small model — E does beat C overall at ratio 0.650 — but
+edge scaling costs roughly two-thirds of the benefit. Whatever the graph
+contributes, a 3B cannot exploit it the way an 8B does.
+
+Two caveats that weaken this relative to H1: E ran as a **block after** C/D
+rather than interleaved (two models cannot be resident on an 8 GB card), and
+k=3 gives 39 pairs against H1's 195. Treat H4 as exploratory, which is what the
+protocol calls it.
+
+## 8. Threats to validity
+
+- **The holdout is a regression benchmark, not a generalisation claim.** 20 of
+  its 65 prompts sit at 0.90–0.95 similarity to a mix row (protocol §9
+  Amendment 5, Scope).
+- **Simulator, not live machines.** This grid runs against the seeded simulator.
+  Real-mode results exist only for m05/m08/m12 at one seed (M6 = 0.000 all
+  three). The real 13-machine run has not been done.
+- **k=15 is a dominance design.** The mean effect remains unidentifiable at
+  n=13; no per-machine mean difference here should be read as an estimate of a
+  population effect.
+- **Arm E ran as a block, not interleaved** — two models cannot be resident on
+  an 8 GB card at once. This weakens H4 relative to H1 and is recorded as a
+  deviation, not a design choice.
+- **The v3 comparison is inference, not provenance.** The v3 grid's transcripts
+  do not record the model; the runner now does.
+
+## 9. Status
+
+| item | state |
+|---|---|
+| C/D grid on v4.1 | **complete**, 390/390, 0 failures, 5.73 h |
+| H1 on v4.1 | **confirmed**, 0.884 (0.797–0.943), p = 1.05e-13 |
+| Arm E (H4) | **complete**, 39/39, 0 failures; retains ~29% of the gain, never beats D |
+| Calibration | **not estimable for v4.1** (2 error rows); v3's hedging shown decorative |
+| Arm A (H5) | not run — descriptive, needs a hosted key |
+| Arm B (H2/H3) | not run — no 27B model on this machine |
+| Real 13-machine run | not started |
