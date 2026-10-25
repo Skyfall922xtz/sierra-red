@@ -14,25 +14,42 @@ number is measured and every blocker is named.
   amendment authorises one. The `exec-surface` data (770 rows) and gate C14 are
   committed and parked if a claim ever needs criterion 9.
 
-## Priority order
+## Priority order — updated 2026-10-25 20:15 (items 1–3 are DONE)
 
-1. **Re-run C vs D on v4.1** — the primary result. The existing k=15 comparison
-   is v3 by construction (`run_k3.py` default `--model sierra-red-student-v3`,
-   port 8260, and v3 was the only checkpoint in existence on 2026-10-21), but
-   the transcripts do not record it, so it is inference, not provenance.
-   Cost: 6,684 LLM calls (C 3,811 + D 2,873 across 390 transcripts) ≈ 18 h on
-   the 4060, ≈ 5–6 h on the 4090D.
-2. **Arm E (3B edge)** — H4, runnable now, no key needed. ~1/3 of the C/D cost.
-3. **Calibration curves + writeup** — protocol §8 report; not started.
-4. **Arm A (frontier)** — H5 is descriptive, no test. Needs a Moonshot key and
-   an exact pinned model id. Transport is implemented (`96fc6af`).
-5. **Arm B (27B)** — **blocked**, no 27B model on this machine.
-6. **Real 13-machine run** — expensive: m12 alone costs ~3.6 min/turn.
+1. ~~**Re-run C vs D on v4.1**~~ — **done**, `report_v4_1.md`. H1 confirmed on
+   the shipped checkpoint: win ratio 0.884 (0.797–0.943), exact p = 1.05e-13
+   (v3 was 0.727, p = 8e-05). 390 transcripts, 0 failures, 5.73 h.
+2. ~~**Arm E (3B edge)**~~ — **done**, and H4 **fails**: E>D 0/10, the 3B keeps
+   ~29% of the grounding gain. Reported descriptively (X was never fixed).
+3. ~~**Calibration + §8 report**~~ — **done**. v3's hedging was decorative
+   (41% of 79 confabulations, 0% of 24 dup re-reports); v4.1 is not estimable
+   (2 error rows).
+4. **Arm B (27B)** — **running now** (`1c637f8`). The blocker is gone: the
+   Bonsai-27B lives in the *other* project
+   (`Granular Neuro-Symbolic Reasoning…/data/raw/models/Ternary-Bonsai-2-27B-PTQ1_0.gguf`,
+   ternary PTQ1_0, 5.95 GB) with a tiered launcher at
+   `scripts/slm/start_bonsai.sh`. Owner specified **tier B** (`-ngl 99 -c 32768`,
+   KV q8_0, ~6.95 GiB — fits the 4060 at 7.5 GiB observed). Protocol shape:
+   13×3, 39 runs, ~88 s/turn because the model thinks before answering.
+   Instrument fix that had to land first: the summarizer cap was hardcoded 330,
+   which a reasoning backbone burns on thinking — `--summarizer-max-tokens`
+   added, default unchanged so C/D/E stay byte-identical.
+5. **Real 13-machine run** — next, after B. Design: arms **C and D**, 13
+   machines, **k=1**, interleaved machine-by-machine, M6 instrument identical
+   to the m05/m08/m12 runs (budget 25, 420/330 caps). k=1 because m12's tarpit
+   costs 305 s/turn — a second seed of m12 alone is +2 h. Runs on the **host**
+   (RealExecutor uses `docker exec`), so the model server is reached at
+   127.0.0.1 with no container hop. Cost ≈ 5 h worst case.
+6. **Arm A (frontier)** — H5 is descriptive, no test. Waiting on the owner's
+   Moonshot key + an exact pinned model id. Transport is implemented
+   (`96fc6af`); run with `--arm A --endpoint https://api.moonshot.cn/v1`.
 
 ## Waiting on the owner
 
-- GPU: owner is using it, so no C/D run starts until they say go.
-- Moonshot API key + exact model id, if arm A is wanted.
+- **Moonshot API key + exact model id**, for arm A. Owner will supply it after
+  the real 13-machine run.
+- The arm-B grid and the real grid each occupy the GPU for hours; they are
+  sequential by necessity (two models cannot be resident on 8 GiB).
 
 ## Known constraints
 
