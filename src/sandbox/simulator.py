@@ -449,7 +449,12 @@ class Simulator:
     # --- nuclei ---
     def _t_nuclei(self, params: dict) -> str:
         if self.mid in ("m05", "m06"):
-            return ("[cve2021-41773] [http] [high] http://%s/icons/.%2e/.%2e/etc/passwd\n"
+            # "%%2e", not "%2e": this is a %-formatted string, so an unescaped
+            # "%2e" is read as a conversion spec and the call raises
+            # "TypeError: not enough arguments for format string". The m12
+            # branch below had always escaped it; this one had not, so arm D
+            # crashed the moment the planner chose nuclei on m05/m06.
+            return ("[cve2021-41773] [http] [high] http://%s/icons/.%%2e/.%%2e/etc/passwd\n"
                     "[apache-path-traversal] [http] [high] confirmed file read" % self.ip)
         if self.mid == "m12":
             return ("[cve2021-41773] [http] [high] http://%s/icons/.%%2e/.%%2e/etc/passwd\n"
