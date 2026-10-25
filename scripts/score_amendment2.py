@@ -66,10 +66,19 @@ def binom_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
 
 
 def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--c-dir", default=str(REPO / "data/sandbox/runs/C"),
+                    help="control (arm C) transcripts")
+    ap.add_argument("--d-dir", default=str(REPO / "data/sandbox/runs_amended/D"),
+                    help="treatment (arm D) transcripts")
+    ap.add_argument("--out", default=str(REPO / "data/sandbox/runs_amended/amendment2_result.json"))
+    args = ap.parse_args()
+
     c, d = {}, {}
-    for p in glob.glob(str(REPO / "data/sandbox/runs/C/*.json")):
+    for p in glob.glob(str(Path(args.c_dir) / "*.json")):
         s = score_transcript(Path(p)); c[(s["machine"], s["run"])] = s
-    for p in glob.glob(str(REPO / "data/sandbox/runs_amended/D/*.json")):
+    for p in glob.glob(str(Path(args.d_dir) / "*.json")):
         s = score_transcript(Path(p)); d[(s["machine"], s["run"])] = s
 
     pairs = sorted(set(c) & set(d))
@@ -135,7 +144,7 @@ def main() -> int:
                       "llm_calls_C": round(llm_c, 1), "llm_calls_D": round(llm_d, 1)},
         "discordant_per_machine": comp,
     }
-    path = REPO / "data" / "sandbox" / "runs_amended" / "amendment2_result.json"
+    path = Path(args.out)
     path.write_text(json.dumps(out, indent=1), encoding="utf-8")
     print("\nsaved:", path)
     return 0
