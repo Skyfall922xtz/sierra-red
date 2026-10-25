@@ -136,7 +136,8 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
     planner = LlamaClient(args.endpoint, args.model, temperature=0.2,
                           max_tokens=args.max_tokens, api_key=args.api_key)
     summarizer = make_summarizer(LlamaClient(args.endpoint, args.model,
-                                             temperature=0.2, max_tokens=330,
+                                             temperature=0.2,
+                                             max_tokens=args.summarizer_max_tokens,
                                              api_key=args.api_key))
     loop = CorpusPlannerLoop(
         planner, SafetyConfig(allowed_targets=scope),
@@ -209,7 +210,8 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
         # serving v3 while an eval believed it was talking to something else.
         "model": {"requested": args.model, "served": getattr(args, "_served_model", ""),
                   "endpoint": args.endpoint, "backend": args.backend,
-                  "transport": args.transport, "max_tokens": args.max_tokens},
+                  "transport": args.transport, "max_tokens": args.max_tokens,
+                  "summarizer_max_tokens": args.summarizer_max_tokens},
         "wall_seconds": round(time.time() - t0, 1),
         "llm_calls": sum(1 for r in records) + sum(1 for r in records if r["executed"]),
         "turns_used": len(records),
@@ -246,6 +248,12 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=25)
     ap.add_argument("--max-tokens", type=int, default=420,
                     help="planner completion cap; real-mode runs need ~640")
+    # Reasoning backbones (arm B, Bonsai-27B) spend the budget on hidden
+    # thinking before the visible answer, so the summarizer needs its own cap.
+    # Default 330 keeps the C/D/E instrument byte-identical to the k=15 runs;
+    # arm B passes a large value instead of raising this for everyone.
+    ap.add_argument("--summarizer-max-tokens", type=int, default=330,
+                    help="summarizer completion cap; reasoning models need 16k+")
     ap.add_argument("--outdir", default=str(REPO / "data" / "sandbox" / "runs"))
     ap.add_argument("--backend", choices=["sim", "real"], default="sim",
                     help="sim = seeded simulator; real = live lab via RealExecutor")
