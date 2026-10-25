@@ -47,6 +47,7 @@ def main() -> int:
     ap.add_argument("--budget", type=int, default=25)
     ap.add_argument("--max-tokens", type=int, default=420)
     ap.add_argument("--summarizer-max-tokens", type=int, default=330)
+    ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--outdir", required=True)
     ap.add_argument("--backend", choices=["sim", "real"], default="sim",
                     help="real = live lab containers via RealExecutor")
@@ -75,6 +76,7 @@ def main() -> int:
                  "machines": [m["id"] for m in machines],
                  "budget": args.budget, "max_tokens": args.max_tokens,
                  "summarizer_max_tokens": args.summarizer_max_tokens,
+                 "timeout_s": args.timeout,
                  "backend": args.backend,
                  "endpoint": args.endpoint},
         "model": {"requested": args.model, "served": served},
@@ -90,7 +92,8 @@ def main() -> int:
     run_args = SimpleNamespace(
         endpoint=args.endpoint, model=args.model, api_key=args.api_key,
         budget=args.budget, max_tokens=args.max_tokens,
-        summarizer_max_tokens=args.summarizer_max_tokens, backend=args.backend,
+        summarizer_max_tokens=args.summarizer_max_tokens, timeout=args.timeout,
+        backend=args.backend,
         transport="local", _served_model=served,
     )
 

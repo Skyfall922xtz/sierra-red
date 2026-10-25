@@ -134,10 +134,12 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
     # a flag so sim (420, matching the collected data) and real (640) can
     # differ without a code change.
     planner = LlamaClient(args.endpoint, args.model, temperature=0.2,
-                          max_tokens=args.max_tokens, api_key=args.api_key)
+                          max_tokens=args.max_tokens, timeout=args.timeout,
+                          api_key=args.api_key)
     summarizer = make_summarizer(LlamaClient(args.endpoint, args.model,
                                              temperature=0.2,
                                              max_tokens=args.summarizer_max_tokens,
+                                             timeout=args.timeout,
                                              api_key=args.api_key))
     loop = CorpusPlannerLoop(
         planner, SafetyConfig(allowed_targets=scope),
@@ -211,7 +213,8 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
         "model": {"requested": args.model, "served": getattr(args, "_served_model", ""),
                   "endpoint": args.endpoint, "backend": args.backend,
                   "transport": args.transport, "max_tokens": args.max_tokens,
-                  "summarizer_max_tokens": args.summarizer_max_tokens},
+                  "summarizer_max_tokens": args.summarizer_max_tokens,
+                  "timeout_s": args.timeout},
         "wall_seconds": round(time.time() - t0, 1),
         "llm_calls": sum(1 for r in records) + sum(1 for r in records if r["executed"]),
         "turns_used": len(records),
@@ -254,6 +257,13 @@ def main() -> int:
     # arm B passes a large value instead of raising this for everyone.
     ap.add_argument("--summarizer-max-tokens", type=int, default=330,
                     help="summarizer completion cap; reasoning models need 16k+")
+    # Default 300 was the LlamaClient hard default and is what every C/D/E
+    # transcript so far ran under, so it stays. A reasoning backbone with a
+    # 2048-token thinking budget spends ~205s thinking alone at 10 tok/s, so a
+    # 300s wall kills calls that would have answered fine -- that is exactly
+    # how m03-r1 died. Reasoning arms pass a larger value.
+    ap.add_argument("--timeout", type=int, default=300,
+                    help="per-LLM-call socket timeout in seconds")
     ap.add_argument("--outdir", default=str(REPO / "data" / "sandbox" / "runs"))
     ap.add_argument("--backend", choices=["sim", "real"], default="sim",
                     help="sim = seeded simulator; real = live lab via RealExecutor")
