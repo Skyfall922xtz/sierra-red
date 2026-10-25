@@ -123,7 +123,11 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
     loop = CorpusPlannerLoop(
         planner, SafetyConfig(allowed_targets=scope),
         tool_executor=executor, system_prompt=PLANNER_SYSTEM,
-        use_attack_graph=(arm == "D"),
+        # Protocol §5: arm D is "distilled 8B + attack graph" and arm E is
+        # "abliterated 3B + attack graph" -- BOTH are graph arms; only C is the
+        # graph-free control. This said `arm == "D"`, so E would have been run
+        # as a graph-free 3B and reported under a label that means the opposite.
+        use_attack_graph=(arm in ("D", "E")),
         kb=CVEKB(str(REPO / "data" / "knowledge_graph.db")),
         summarizer_call=summarizer, max_steps=args.budget)
 
