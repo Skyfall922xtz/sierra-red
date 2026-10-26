@@ -95,6 +95,10 @@ def main() -> int:
         summarizer_max_tokens=args.summarizer_max_tokens, timeout=args.timeout,
         backend=args.backend,
         transport="local", _served_model=served,
+        # Real-mode fields run_one reads even when unused: RealExecutor's
+        # constructor takes them unconditionally, so the namespace must carry
+        # them or run_one dies with AttributeError before touching a machine.
+        ssh_host="", ssh_user="", ssh_password="", ssh_key="",
     )
 
     for run in range(1, args.k + 1):
