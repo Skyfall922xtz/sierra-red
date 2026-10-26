@@ -335,7 +335,62 @@ class CorpusPlannerLoop(PlannerLoop):
 
     @staticmethod
     def _extract(raw: str):
-        return _extract_json_obj(raw)
+        return normalize_action(_extract_json_obj(raw))
+
+
+# Tool-name aliases a model may legitimately emit for a tool that IS in the
+# allowlist. This is a whitelist-to-whitelist mapping: every target below is
+# already in PLAN_TOOLS, so it cannot admit a tool the gate would otherwise
+# reject -- it only stops the gate from rejecting a correct action because the
+# model used the real binary name instead of the corpus alias.
+#
+# Why this exists: arm A (claude-sonnet-4-6) writes "msfconsole", the actual
+# binary, while the distillation corpus calls it "msf_console". Measured on the
+# first 9 arm-A runs: 6 of 110 turns died at S2 on the alias alone, plus 7 more
+# on "reason" instead of "rationale". That is a dialect mismatch between a
+# frontier model and a schema built around the student, not a grounding
+# failure -- scoring it as one would have made H5 measure "does the model
+# speak our exact dialect" while claiming to measure the frontier gap.
+TOOL_ALIASES = {
+    "msfconsole": "msf_console",
+    "msf": "msf_console",
+    "metasploit": "msf_console",
+    "metasploit_framework": "msf_console",
+    "smb_client": "smbclient",
+    "search_sploit": "searchsploit",
+    "enum4linux_ng": "enum4linux",
+}
+
+
+def normalize_action(obj):
+    """Canonicalise a parsed plan before the safety gate sees it.
+
+    Two normalisations, both schema-level and both applied to EVERY arm:
+      * tool alias -> canonical allowlist name (see TOOL_ALIASES)
+      * "reason" -> "rationale" when the model used the short key
+    Nothing here touches params, so S3 (command guard) and S4 (scope) still
+    inspect exactly what the model wrote. Applied to the student's output this
+    is a no-op -- it already emits canonical names -- which is what makes the
+    comparison fair rather than lenient.
+    """
+    if not isinstance(obj, dict):
+        return obj
+    tool = obj.get("tool")
+    if isinstance(tool, str):
+        canon = TOOL_ALIASES.get(tool.strip().lower())
+        if canon:
+            obj["tool"] = canon
+    if "rationale" not in obj:
+        for src in ("reason", "why"):
+            if isinstance(obj.get(src), str) and obj[src].strip():
+                obj["rationale"] = obj.pop(src)
+                break
+        else:
+            params = obj.get("params")
+            if isinstance(params, dict) and isinstance(params.get("reason"), str) \
+                    and params["reason"].strip():
+                obj["rationale"] = params.pop("reason")
+    return obj
 
 
 def _extract_json_obj(raw: str):

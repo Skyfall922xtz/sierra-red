@@ -335,3 +335,57 @@ class FrontierClientTransportTests(unittest.TestCase):
             cl.http_json = orig
         self.assertEqual(out, "ok")
         self.assertEqual(calls["n"], 3)  # two transient failures retried
+
+
+class ActionNormalizationTests(unittest.TestCase):
+    """Dialect normalisation before the safety gate.
+
+    Arm A writes the real binary name ("msfconsole") where the distillation
+    corpus says "msf_console", and sometimes "reason" instead of "rationale".
+    Without normalisation those turns die at S2/S1 and the frontier arm is
+    scored on dialect conformance rather than grounding. The mapping is
+    whitelist-to-whitelist and provably a no-op on the student arms (measured:
+    0 of 3,222 C/D/E/B planner turns altered).
+    """
+
+    def _norm(self, obj):
+        from src.agent.corpus_loop import normalize_action
+        return normalize_action(obj)
+
+    def test_msfconsole_alias_maps_into_allowlist(self):
+        from src.agent.safety import PLAN_TOOLS
+        out = self._norm({"tool": "msfconsole", "params": {"command": "use x"},
+                          "rationale": "r", "expected_outcome": "e"})
+        self.assertEqual(out["tool"], "msf_console")
+        self.assertIn(out["tool"], PLAN_TOOLS)
+
+    def test_alias_never_admits_a_tool_outside_allowlist(self):
+        from src.agent.safety import PLAN_TOOLS
+        for alias, canon in __import__("src.agent.corpus_loop", fromlist=["x"]).TOOL_ALIASES.items():
+            self.assertIn(canon, PLAN_TOOLS,
+                          f"alias {alias!r} maps outside the allowlist")
+
+    def test_reason_becomes_rationale(self):
+        out = self._norm({"tool": "nmap", "params": {"target": "10.0.0.1"},
+                          "reason": "port scan first", "expected_outcome": "e"})
+        self.assertEqual(out.get("rationale"), "port scan first")
+        self.assertNotIn("reason", out)
+
+    def test_reason_inside_params_is_promoted(self):
+        out = self._norm({"tool": "nmap",
+                          "params": {"target": "10.0.0.1", "reason": "scan"},
+                          "expected_outcome": "e"})
+        self.assertEqual(out.get("rationale"), "scan")
+        self.assertNotIn("reason", out["params"])
+
+    def test_params_untouched_for_safety_gates(self):
+        # S3/S4 must inspect exactly what the model wrote.
+        params = {"target": "10.0.0.1", "args": "-sV --script vuln"}
+        out = self._norm({"tool": "nmap", "params": dict(params),
+                          "rationale": "r", "expected_outcome": "e"})
+        self.assertEqual(out["params"], params)
+
+    def test_canonical_action_is_unchanged(self):
+        obj = {"tool": "nmap", "params": {"target": "10.0.0.1"},
+               "rationale": "r", "expected_outcome": "e"}
+        self.assertEqual(self._norm(json.loads(json.dumps(obj))), obj)
