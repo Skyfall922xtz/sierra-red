@@ -239,6 +239,47 @@ The simulator's H1 result and this run now agree in the same direction: the
 graph arm reaches the same terminals in fewer turns (59 vs 92) with strictly
 fewer unsupported findings.
 
+## 7d. Arm A (H5) — the frontier model does not close the gap
+
+H5 is **descriptive**: the protocol sets no threshold and no test for it. Arm A
+ran as **claude-sonnet-4-6** via `vyceai.com/v1` (chat completions, temperature
+0.2, protocol caps 420/330), k=3 × 13 machines, simulator backend, 39
+transcripts, 0 failures, 3.09 h. The served model id was verified from the
+endpoint's own listing and pinned with its date.
+
+| pair | wins | losses | ties | ratio | exact p |
+|---|---|---|---|---|---|
+| A > C | 12 | 4 | 23 | 0.750 | 0.077 |
+| **A > D** | **3** | **9** | 27 | **0.250** | 0.146 |
+
+| arm | mean M1 | found/run | hallucinated/run | coverage |
+|---|---|---|---|---|
+| **A** (frontier) | **5.29** | 0.62 | **1.03** | 0.700 |
+| C (8B, no graph) | 3.07 | 0.35 | 0.53 | 0.433 |
+| **D** (8B + graph) | **6.47** | **0.72** | **0.39** | **0.873** |
+
+**The frontier model beats the graph-free student directionally but not
+significantly, and loses to the 8B student with the graph (3 wins, 9 losses).**
+It finds fewer planted CVEs per run than D and fabricates **2.6× more**
+(1.03 vs 0.39 hallucinated CVEs per run). Terminal reach is identical across all
+three arms (77% of runs, same distribution) because the simulator's terminal is
+machine-determined — so M1, coverage and hallucination rate carry the whole
+comparison.
+
+The clearest single case is **m09**: A reported 39 findings and named **zero
+CVEs**, yet reached `rce` in all three runs. It acts competently and reports
+observations ("nginx 1.20.0 on port 80", "gobuster found nothing") instead of
+identifying the planted vulnerability (CVE-2021-23017). M1 therefore scores 0
+on a machine the model actually exploited. That is a *reporting* failure
+sitting on top of a *working* agent — the opposite of the v3 defect, and the
+one the graph layer prevents by handing the model the CVE identity as a fact
+rather than leaving it to be inferred from a banner.
+
+Two caveats, both recorded rather than smoothed over: A's unparseable-summary
+rate is 6.4% (27/424 turns) against C 2.0% and D 1.2%, which slightly depresses
+its M1; and a **gate-dialect instrument correction** was required before the
+grid could run — see §8.
+
 ## 8. Threats to validity
 
 - **The holdout is a regression benchmark, not a generalisation claim.** 20 of
@@ -265,5 +306,5 @@ fewer unsupported findings.
 | Arm E (H4) | **complete**, 39/39, 0 failures; retains ~29% of the gain, never beats D |
 | Calibration | **not estimable for v4.1** (2 error rows); v3's hedging shown decorative |
 | Arm B (H3) | **complete**, 39/39; D > B at 0.000, p = 5.96e-08 |
-| Arm A (H5) | not run — descriptive, needs a hosted key |
+| Arm A (H5) | **complete**, 39/39; A>C 0.750 (n.s.), A>D 0.250 — the gap does not close |
 | Real 13-machine run | **complete**, 26/26; M6: C 0.0109, D 0.0000 — both gates pass |
