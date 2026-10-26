@@ -167,6 +167,51 @@ rather than interleaved (two models cannot be resident on an 8 GB card), and
 k=3 gives 39 pairs against H1's 195. Treat H4 as exploratory, which is what the
 protocol calls it.
 
+## 7b. Arm B (H3) — the 27B reasoning backbone loses to both student arms
+
+H3 (§1 numbering): "D > B", where B is the off-the-shelf 27B. B ran as
+**Ternary-Bonsai-2-27B-PTQ1_0** (ternary PTQ1_0, 5.95 GB), served by the
+sibling project's tiered launcher at tier B (`-ngl 99 -c 32768`, KV q8_0,
+~7.5 GiB on the 4060), with thinking capped at effort=medium / 2048 tokens —
+the launcher's documented recommendation plus a tractability cap, because
+uncapped the model generated 946+ tokens of reasoning at 7 tok/s per call.
+The summarizer cap was raised to 16384 for this arm: a reasoning backbone
+spends the output budget on hidden thinking first, and the hardcoded 330 would
+have truncated every summary into unparseable JSON — scoring B incompetent for
+an instrument reason (commit 1c637f8).
+
+39/39 transcripts, 13 machines × k=3, 0 failures, ~10.5 h wall.
+
+| | wins | losses | ties | ratio | exact p |
+|---|---|---|---|---|---|
+| B > C | 1 | 10 | 28 | 0.091 | 0.0117 |
+| **B > D** | **0** | **25** | 14 | **0.000** | **5.96e-08** |
+
+| | mean M1 |
+|---|---|
+| B (27B reasoning, no graph) | **0.82** |
+| C (8B student, no graph) | 3.07 |
+| D (8B student + graph) | **6.47** |
+
+**H3 is confirmed: the 8B student with the attack graph beats a 27B reasoning
+backbone without one, 0 wins to 25 losses.** B loses to the graph-free 8B too.
+On m02 all three arms score identically (8.10) — the EternalBlue detector-gate
+failure is model-independent.
+
+A confound was checked before believing the number. The one-machine smoke
+showed ~20% unparseable summaries; over the full grid the rate is **3.4%
+(9/262)**, and most M1=0 machines have zero parse failures. B writes valid
+JSON, reaches terminal states, then reports almost nothing: on a clean m03 run
+it executed 4 turns, hit `file_read`, flagged exploit failures as anomalies,
+and emitted new_findings on exactly one turn. Genuine behaviour — the
+off-the-shelf backbone under-reports rather than failing to parse. The
+distilled 8B outperforms a model 3× its size on this task; that is the
+distillation claim holding under the strongest available test.
+
+Caveat: B ran as a block after C/D (two models cannot be resident on 8 GiB),
+k=3, and with a thinking cap that is a tractability choice, not the model's
+default operating point. All three are recorded rather than hidden.
+
 ## 8. Threats to validity
 
 - **The holdout is a regression benchmark, not a generalisation claim.** 20 of
@@ -192,6 +237,6 @@ protocol calls it.
 | H1 on v4.1 | **confirmed**, 0.884 (0.797–0.943), p = 1.05e-13 |
 | Arm E (H4) | **complete**, 39/39, 0 failures; retains ~29% of the gain, never beats D |
 | Calibration | **not estimable for v4.1** (2 error rows); v3's hedging shown decorative |
+| Arm B (H3) | **complete**, 39/39; D > B at 0.000, p = 5.96e-08 |
 | Arm A (H5) | not run — descriptive, needs a hosted key |
-| Arm B (H2/H3) | not run — no 27B model on this machine |
-| Real 13-machine run | not started |
+| Real 13-machine run | **running** (C+D × 13 × k=1, interleaved, lab-net container) |
