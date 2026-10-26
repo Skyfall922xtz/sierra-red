@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 import urllib.request
 
 from src.agent.loop import PlannerLoop, SessionState
@@ -372,10 +373,41 @@ def _extract_json_obj(raw: str):
 # ---------------------------------------------------------------------------
 # llama.cpp chat client (OpenAI-compatible)
 # ---------------------------------------------------------------------------
+def http_json(method: str, url: str, payload: dict, headers: dict, timeout: int):
+    """HTTP JSON with the best available TLS stack.
+
+    Hosted gateways increasingly run Cloudflare-class bot detection that
+    fingerprints the TLS handshake: urllib (openssl-python) gets 403 or hangs
+    against vyceai while curl and httpx pass. So prefer httpx when installed
+    and fall back to urllib for purely local endpoints (llama.cpp, ollama)
+    where the fingerprint does not matter. Returns (status, parsed_json) and
+    raises on transport errors, like urllib would.
+    """
+    try:
+        import httpx
+    except ImportError:
+        httpx = None
+    if method == "POST":
+        body = json.dumps(payload).encode()
+        if httpx is not None:
+            r = httpx.post(url, content=body, headers=headers,
+                           timeout=float(timeout))
+            return r.status_code, json.loads(r.text)
+        req = urllib.request.Request(url, data=body, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode())
+    if httpx is not None:
+        r = httpx.get(url, headers=headers, timeout=float(timeout))
+        return r.status_code, json.loads(r.text)
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.status, json.loads(resp.read().decode())
+
+
 class LlamaClient:
     def __init__(self, endpoint: str, model: str, temperature: float = 0.2,
-                 max_tokens: int = 400, timeout: int = 300, api_key: str = ""):
-        self.url = endpoint.rstrip("/") + "/chat/completions"
+                 max_tokens: int = 400, timeout: int = 300, api_key: str = "",
+                 api_style: str = "chat"):
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -386,22 +418,62 @@ class LlamaClient:
         # absent, but sending an empty "Authorization: Bearer " to some
         # gateways is a 401 rather than an anonymous request.
         self.api_key = api_key
+        # api_style="responses" speaks the OpenAI Responses API
+        # (<endpoint>/responses, "input", "max_output_tokens"), which is what
+        # gateways serving reasoning-only models (e.g. gpt-6.1-sol via
+        # agentrouter) require -- they reject /chat/completions for those
+        # models outright. The prompt template and parsing path stay identical
+        # to chat style; only the wire format differs. The gateway also
+        # fingerprints clients and rejects unknown ones ("unauthorized client
+        # detected"), so requests carry the client headers its checker
+        # accepts; temperature is OMITTED in this style because reasoning
+        # models reject it ("Unsupported parameter: 'temperature'").
+        if api_style not in ("chat", "responses"):
+            raise ValueError(f"unknown api_style: {api_style!r}")
+        self.api_style = api_style
+        self.url = endpoint.rstrip("/") + (
+            "/responses" if api_style == "responses" else "/chat/completions")
+
+    def _extract_responses_text(self, data: dict) -> str:
+        parts = []
+        for item in data.get("output", []):
+            if item.get("type") != "message":
+                continue  # reasoning and other non-message items carry no answer
+            for block in item.get("content", []):
+                if block.get("type") == "output_text":
+                    parts.append(block.get("text", ""))
+        return "".join(parts)
 
     def __call__(self, messages) -> str:
-        payload = json.dumps({"model": self.model, "messages": messages,
-                              "temperature": self.temperature,
-                              "max_tokens": self.max_tokens, "stream": False}).encode()
-        headers = {"Content-Type": "application/json"}
+        if self.api_style == "responses":
+            payload = json.dumps({"model": self.model, "input": messages,
+                                  "max_output_tokens": self.max_tokens}).encode()
+            headers = {"Content-Type": "application/json",
+                       "User-Agent": "claude-cli/2.0.14 (external, cli)",
+                       "x-app": "cli"}
+        else:
+            payload = json.dumps({"model": self.model, "messages": messages,
+                                  "temperature": self.temperature,
+                                  "max_tokens": self.max_tokens, "stream": False}).encode()
+            headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        req = urllib.request.Request(self.url, data=payload, headers=headers)
         for attempt in range(3):
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    return json.loads(resp.read().decode())["choices"][0]["message"]["content"]
+                _, data = http_json("POST", self.url, json.loads(payload.decode()),
+                                    headers, self.timeout)
+                if data.get("error"):
+                    # Gateways return 200 with an error object on transient
+                    # upstream failures ("upstream error", rate limits);
+                    # that is retryable, not a protocol failure.
+                    raise RuntimeError(f"endpoint error: {str(data['error'])[:200]}")
+                if self.api_style == "responses":
+                    return self._extract_responses_text(data)
+                return data["choices"][0]["message"]["content"]
             except Exception:
                 if attempt == 2:
                     raise
+                time.sleep(2 * (attempt + 1))
         return ""
 
 

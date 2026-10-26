@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -43,11 +44,15 @@ def main() -> int:
     ap.add_argument("--endpoint", default="http://127.0.0.1:8260/v1")
     ap.add_argument("--model", required=True,
                     help="recorded label; the served name is queried and stored too")
-    ap.add_argument("--api-key", default="")
+    ap.add_argument("--api-key", default=os.environ.get("SIERRA_API_KEY", ""),
+                    help="defaults to $SIERRA_API_KEY so the key stays out of argv")
     ap.add_argument("--budget", type=int, default=25)
     ap.add_argument("--max-tokens", type=int, default=420)
     ap.add_argument("--summarizer-max-tokens", type=int, default=330)
     ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--api-style", choices=["chat", "responses"], default="chat",
+                    help="responses = OpenAI Responses API for gateways serving "
+                         "reasoning-only models (they reject chat/completions)")
     ap.add_argument("--outdir", required=True)
     ap.add_argument("--backend", choices=["sim", "real"], default="sim",
                     help="real = live lab containers via RealExecutor")
@@ -65,11 +70,18 @@ def main() -> int:
                        .read_text())["seeds"]
 
     # Provenance first: what answered, not what was typed.
-    served = _served_model(args.endpoint, args.model)
-    if not served:
+    served = _served_model(args.endpoint, args.model, args.api_key)
+    if served is None:
         print(f"[fatal] {args.endpoint}/models unreachable; refusing to run blind",
               file=sys.stderr)
         return 2
+    if not served:
+        # Reachable but lists no models (gateways that skip listing). Record
+        # the requested id; the per-run completions are the attribution
+        # evidence, and the caveat travels in the manifest below.
+        served = args.model
+        print(f"[warn] {args.endpoint}/models lists no models; recording "
+              f"requested id as served (unverified by listing)", file=sys.stderr)
     print(f"[grid] endpoint serves {served}")
     manifest = {
         "grid": {"arms": arms, "k": args.k,
@@ -77,6 +89,7 @@ def main() -> int:
                  "budget": args.budget, "max_tokens": args.max_tokens,
                  "summarizer_max_tokens": args.summarizer_max_tokens,
                  "timeout_s": args.timeout,
+                 "api_style": args.api_style,
                  "backend": args.backend,
                  "endpoint": args.endpoint},
         "model": {"requested": args.model, "served": served},
@@ -93,7 +106,7 @@ def main() -> int:
         endpoint=args.endpoint, model=args.model, api_key=args.api_key,
         budget=args.budget, max_tokens=args.max_tokens,
         summarizer_max_tokens=args.summarizer_max_tokens, timeout=args.timeout,
-        backend=args.backend,
+        api_style=args.api_style, backend=args.backend,
         transport="local", _served_model=served,
         # Real-mode fields run_one reads even when unused: RealExecutor's
         # constructor takes them unconditionally, so the namespace must carry

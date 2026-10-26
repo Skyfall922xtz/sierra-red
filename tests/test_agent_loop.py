@@ -260,32 +260,38 @@ if __name__ == "__main__":
 # "Authorization: Bearer " instead of treating it as anonymous.
 
 class FrontierClientTransportTests(unittest.TestCase):
-    def _capture(self, api_key):
-        import urllib.request
-        from src.agent.corpus_loop import LlamaClient
+    """Arm A transport: bearer token + the http_json seam.
+
+    Hosted gateways fingerprint TLS stacks, so the client posts through
+    http_json (httpx-preferred, urllib fallback) rather than urllib directly.
+    These tests patch the seam and assert what goes over the wire: the token
+    is sent when configured, NOT sent when empty (some gateways 401 on an
+    empty "Authorization: Bearer "), and the Responses style rewrites the
+    wire format (input/max_output_tokens, no temperature).
+    """
+
+    def _capture(self, api_key, api_style="chat", messages=None):
+        import src.agent.corpus_loop as cl
         captured = {}
 
-        class _Resp:
-            def read(self):
-                return b'{"choices":[{"message":{"content":"ok"}}]}'
-            def __enter__(self):
-                return self
-            def __exit__(self, *a):
-                return False
+        def fake_http_json(method, url, payload, headers, timeout):
+            captured["method"] = method
+            captured["url"] = url
+            captured["payload"] = payload
+            captured["headers"] = {k.lower(): v for k, v in headers.items()}
+            return 200, {"choices": [{"message": {"content": "ok"}}],
+                         "output": [{"type": "message",
+                                     "content": [{"type": "output_text",
+                                                  "text": "ok"}]}]}
 
-        def fake_urlopen(req, timeout=None):
-            captured["url"] = req.full_url
-            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
-            return _Resp()
-
-        client = LlamaClient("https://api.example.test/v1", "kimi-k3",
-                             api_key=api_key)
-        orig = urllib.request.urlopen
-        urllib.request.urlopen = fake_urlopen
+        client = cl.LlamaClient("https://api.example.test/v1", "kimi-k3",
+                                api_key=api_key, api_style=api_style)
+        orig = cl.http_json
+        cl.http_json = fake_http_json
         try:
-            out = client([{"role": "user", "content": "hi"}])
+            out = client(messages or [{"role": "user", "content": "hi"}])
         finally:
-            urllib.request.urlopen = orig
+            cl.http_json = orig
         return out, captured
 
     def test_sends_bearer_token(self):
@@ -298,3 +304,34 @@ class FrontierClientTransportTests(unittest.TestCase):
         out, cap = self._capture("")
         self.assertEqual(out, "ok")
         self.assertNotIn("authorization", cap["headers"])
+
+    def test_responses_style_wire_format(self):
+        out, cap = self._capture("sk-test-123", api_style="responses")
+        self.assertEqual(out, "ok")
+        self.assertTrue(cap["url"].endswith("/responses"))
+        self.assertIn("input", cap["payload"])
+        self.assertIn("max_output_tokens", cap["payload"])
+        self.assertNotIn("temperature", cap["payload"])  # reasoning models reject it
+        self.assertNotIn("messages", cap["payload"])
+
+    def test_error_payload_is_retryable(self):
+        import src.agent.corpus_loop as cl
+        calls = {"n": 0}
+
+        def flaky_http_json(method, url, payload, headers, timeout):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return 200, {"error": {"message": "upstream error",
+                                       "type": "server_error"}}
+            return 200, {"choices": [{"message": {"content": "ok"}}]}
+
+        client = cl.LlamaClient("https://api.example.test/v1", "kimi-k3",
+                                api_key="sk-test")
+        orig = cl.http_json
+        cl.http_json = flaky_http_json
+        try:
+            out = client([{"role": "user", "content": "hi"}])
+        finally:
+            cl.http_json = orig
+        self.assertEqual(out, "ok")
+        self.assertEqual(calls["n"], 3)  # two transient failures retried

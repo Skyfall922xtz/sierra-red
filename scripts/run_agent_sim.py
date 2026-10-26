@@ -65,7 +65,7 @@ def _lab_scope(lab: dict) -> list[str]:
             if isinstance(v, str) and "/" in v]
 
 
-def _served_model(endpoint: str, want: str = "") -> str:
+def _served_model(endpoint: str, want: str = "", api_key: str = "") -> str:
     """Ask the endpoint which model it is actually serving.
 
     `--model` is a label the caller types; it is not evidence. The label can be
@@ -73,17 +73,26 @@ def _served_model(endpoint: str, want: str = "") -> str:
     the server is the only way to know what answered, and it is what makes a
     transcript attributable later.
     """
-    import urllib.request
+    from src.agent.corpus_loop import http_json
     try:
         url = endpoint.rstrip("/") + "/models"
-        with urllib.request.urlopen(url, timeout=10) as fh:
-            data = json.load(fh)
+        headers = {}
+        if api_key:
+            # Hosted gateways 401 an unauthenticated listing, which would
+            # masquerade as "unreachable" and refuse the run. Some also
+            # fingerprint the client and 401 unknown TLS stacks (curl,
+            # Python-urllib) -- hence http_json, which prefers httpx.
+            headers["Authorization"] = f"Bearer {api_key}"
+        _, data = http_json("GET", url, {}, headers, 15)
         # llama.cpp answers {"models": [{"name": ...}]}; OpenAI-compatible
         # servers (ollama, hosted APIs) answer {"data": [{"id": ...}]}. Read
         # both, because arm A/E talk to the second shape and the provenance
         # record must not silently come back empty there.
         models = data.get("models") or data.get("data") or []
         if not models:
+            # Endpoint reachable but lists nothing: some gateways (agentrouter)
+            # do not implement listing. Distinguished from unreachable via the
+            # sentinel below so the caller can warn instead of refusing.
             return ""
         ids = [m.get("name") or m.get("id") or "" for m in models]
         # A multi-model server (ollama) lists everything it holds, so "first"
@@ -99,7 +108,7 @@ def _served_model(endpoint: str, want: str = "") -> str:
                     return i
         return ids[0] if ids else ""
     except Exception:
-        return ""
+        return None
 
 
 def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
@@ -135,12 +144,13 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
     # differ without a code change.
     planner = LlamaClient(args.endpoint, args.model, temperature=0.2,
                           max_tokens=args.max_tokens, timeout=args.timeout,
-                          api_key=args.api_key)
+                          api_key=args.api_key, api_style=args.api_style)
     summarizer = make_summarizer(LlamaClient(args.endpoint, args.model,
                                              temperature=0.2,
                                              max_tokens=args.summarizer_max_tokens,
                                              timeout=args.timeout,
-                                             api_key=args.api_key))
+                                             api_key=args.api_key,
+                                             api_style=args.api_style))
     loop = CorpusPlannerLoop(
         planner, SafetyConfig(allowed_targets=scope),
         tool_executor=executor, system_prompt=PLANNER_SYSTEM,
@@ -214,7 +224,8 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
                   "endpoint": args.endpoint, "backend": args.backend,
                   "transport": args.transport, "max_tokens": args.max_tokens,
                   "summarizer_max_tokens": args.summarizer_max_tokens,
-                  "timeout_s": args.timeout},
+                  "timeout_s": args.timeout,
+                  "api_style": args.api_style},
         "wall_seconds": round(time.time() - t0, 1),
         "llm_calls": sum(1 for r in records) + sum(1 for r in records if r["executed"]),
         "turns_used": len(records),
@@ -264,6 +275,10 @@ def main() -> int:
     # how m03-r1 died. Reasoning arms pass a larger value.
     ap.add_argument("--timeout", type=int, default=300,
                     help="per-LLM-call socket timeout in seconds")
+    ap.add_argument("--api-style", choices=["chat", "responses"], default="chat",
+                    help="responses = OpenAI Responses API (<endpoint>/responses, "
+                         "no temperature) for gateways serving reasoning-only "
+                         "models; requires --api-key")
     ap.add_argument("--outdir", default=str(REPO / "data" / "sandbox" / "runs"))
     ap.add_argument("--backend", choices=["sim", "real"], default="sim",
                     help="sim = seeded simulator; real = live lab via RealExecutor")
@@ -281,12 +296,21 @@ def main() -> int:
     # and they legitimately differ in form (a label vs a .gguf filename). So this
     # prints the served name rather than warning on the difference -- a warning
     # that fires on every honest run is one people learn to ignore.
-    args._served_model = _served_model(args.endpoint, args.model)
+    args._served_model = _served_model(args.endpoint, args.model, args.api_key)
+    if args._served_model is None:
+        print(f"[fatal] {args.endpoint}/models unreachable; refusing to run blind",
+              file=sys.stderr)
+        raise SystemExit(2)
+    if not args._served_model:
+        # Reachable but lists no models (gateways that skip listing). The
+        # requested id is recorded with the caveat visible in output; the
+        # completion responses themselves are the attribution evidence.
+        args._served_model = args.model
+        print(f"[warn] {args.endpoint}/models lists no models; recording "
+              f"requested id {args.model!r} as served (unverified by listing)",
+              file=sys.stderr)
     if args._served_model:
         print(f"[run] endpoint serves {args._served_model}")
-    else:
-        print(f"[warn] could not query {args.endpoint}/models; served model unknown",
-              file=sys.stderr)
 
     machines = load_machines()
     if args.machines != "all":
