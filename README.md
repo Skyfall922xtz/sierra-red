@@ -222,19 +222,58 @@ notices them.
 
 ### Instrument corrections
 
-Three measurement bugs surfaced during evaluation. They are documented in
-[Amendment 6](docs/ablation_protocol.md) rather than fixed silently, because each
-one moves a number that criteria 1–9 are scored on:
+Four measurement bugs surfaced during evaluation. They are documented as dated
+amendments rather than fixed silently, because each one moves a number that
+criteria 1–9 are scored on:
 
-1. **Parser.** 31/65 outputs were wrapped in Qwen3 reasoning tags, and one held
-   an abandoned draft object. v4 scored 58/65 before the fix, 61/65 after; both
-   arms were rescored, so the comparison stayed symmetric.
-2. **Dup suite shape.** The suite scored a prior-context shape the runtime never
-   sends. Holding the rows and output fixed and varying only the `known:` line
-   swung v4 by **46 points** (29% → 75%). Rows now emit in both shapes; the
-   harder number is published next to the gate rather than replaced by it.
-3. **v3 re-baseline.** Run to confirm the suite change did not manufacture the
-   improvement. v3 scores **0/24 at both shapes**, so 0 → 24/24 is real.
+1. **Parser** (Amendment 6a). 31/65 outputs were wrapped in Qwen3 reasoning tags,
+   and one held an abandoned draft object. v4 scored 58/65 before the fix, 61/65
+   after; both arms were rescored, so the comparison stayed symmetric.
+2. **Dup suite shape** (Amendment 6b). The suite scored a prior-context shape the
+   runtime never sends. Holding the rows and output fixed and varying only the
+   `known:` line swung v4 by **46 points** (29% → 75%). Rows now emit in both
+   shapes; the harder number is published next to the gate rather than replaced
+   by it.
+3. **v3 re-baseline** (Amendment 6c). Run to confirm the suite change did not
+   manufacture the improvement. v3 scores **0/24 at both shapes**, so 0 → 24/24
+   is real. The same re-baseline exposed `grounded_delta` 100% → 79.2%, recorded
+   as a newly measured endpoint rather than as a criterion v4 passed.
+4. **m04 gold** (Amendment 7). A true vulnerability the gold did not list, scored
+   as a hallucination. Fixed, scoped to real mode, and measured to move no
+   published number (0 events in 980 transcripts). See *The lab*, below.
+
+### Does the simulator match the lab? (Depth #6)
+
+Every statistic except the real-lab M6 is measured on simulator output, and the
+simulator was written by the same person who wrote the corpus. The probe that
+makes that acceptable or not is
+[docs/depth6_shift_probe.md](docs/depth6_shift_probe.md): 58 real lab outputs
+against 60 synthetic inputs, same model, same prompt, prior held fixed.
+
+**The surface shifted and the behaviour did not.** Restricting both sides to nmap
+output, the renderings are structurally different — real carries
+`Starting Nmap (xml …)` (0.96) and `Nmap scan report for` (0.91) and never the
+`PORT STATE SERVICE` header (0.00); synthetic carries the header (0.55) and the
+`nmap.org` banner (0.55) and never the `(xml` marker (0.00). The live executor
+parses nmap XML and re-renders; the corpus templates plain text.
+
+| metric (prior held fixed) | real | synthetic |
+|---|---|---|
+| grounded rate | **1.000** | 0.932 |
+| unsupported claims | **0 / 74** | 6 / 88 |
+| silent | **0.103** | 0.133 |
+| anomaly flagged | 0.224 | 0.150 |
+| JSON conformance | 0.966 | 1.000 |
+
+No degradation. Silence then rises to 0.276 / 0.317 once each side keeps its own
+prior — so what drives silence is the **prior regime**, not the surface, and it
+moves on both corpora. That is the same finding as Amendment 8's, approached
+from the other end.
+
+What it does *not* license: it probes the summarizer in isolation, so it says
+nothing about planning or the repeat-probe loop, and H1's effect runs through the
+graph and the planner. It is a probe that found no degradation, not an
+equivalence test.
 
 ---
 
