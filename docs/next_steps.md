@@ -1,59 +1,71 @@
-# Next steps — frozen 2026-10-25
+# Next steps — updated 2026-10-27
 
 Written so the plan survives a context reset. Nothing here is speculative; every
 number is measured and every blocker is named.
 
 ## State
 
-- Model: **v4.1**, frozen. 8 of 9 pre-registered criteria pass, criterion 9
-  (m12 deception reporting) is **partial** and recorded as such.
-- Acceptance chain on v4.1 is **complete and ledgered**: holdout 64/65, suites
-  (null 79/79, dup 24/24 both shapes, delta 23/24), canary 0/8, real M6
-  0.000 on m05/m08/m12.
-- **No v4.2.** Protocol §5 stopping rule forbids retraining on a miss, and no
-  amendment authorises one. The `exec-surface` data (770 rows) and gate C14 are
-  committed and parked if a claim ever needs criterion 9.
+- Model: **v4.1**, frozen and shipped. 8 of 9 pre-registered criteria pass
+  outright; criterion 9 was unmeasurable as written and is now split into a
+  measurable pair by **Amendment 8** — v4.1 passes 9a (bait not exploited) and
+  fails 9b (tarpit reporting).
+- All five arms are measured. H1 confirmed (0.884, p = 1.05e-13), H2 confirmed,
+  H3 confirmed (D>B 0/25, p = 5.96e-08), H4 descriptive fail, H5 gap does not
+  close. Report: `docs/final_report.md`.
+- **v4.2 is authorised but not trained.** Amendment 8 grants exactly one
+  retrain against the measured criterion-9b gap. Mix (`train_mix_v4_2.jsonl`,
+  8,506 rows), config (2,126 steps, identical hyperparameters) and criteria are
+  frozen and committed.
 
-## Priority order — updated 2026-10-25 20:15 (items 1–3 are DONE)
+## What is running
 
-1. ~~**Re-run C vs D on v4.1**~~ — **done**, `report_v4_1.md`. H1 confirmed on
-   the shipped checkpoint: win ratio 0.884 (0.797–0.943), exact p = 1.05e-13
-   (v3 was 0.727, p = 8e-05). 390 transcripts, 0 failures, 5.73 h.
-2. ~~**Arm E (3B edge)**~~ — **done**, and H4 **fails**: E>D 0/10, the 3B keeps
-   ~29% of the grounding gain. Reported descriptively (X was never fixed).
-3. ~~**Calibration + §8 report**~~ — **done**. v3's hedging was decorative
-   (41% of 79 confabulations, 0% of 24 dup re-reports); v4.1 is not estimable
-   (2 error rows).
-4. **Arm B (27B)** — **running now** (`1c637f8`). The blocker is gone: the
-   Bonsai-27B lives in the *other* project
-   (`Granular Neuro-Symbolic Reasoning…/data/raw/models/Ternary-Bonsai-2-27B-PTQ1_0.gguf`,
-   ternary PTQ1_0, 5.95 GB) with a tiered launcher at
-   `scripts/slm/start_bonsai.sh`. Owner specified **tier B** (`-ngl 99 -c 32768`,
-   KV q8_0, ~6.95 GiB — fits the 4060 at 7.5 GiB observed). Protocol shape:
-   13×3, 39 runs, ~88 s/turn because the model thinks before answering.
-   Instrument fix that had to land first: the summarizer cap was hardcoded 330,
-   which a reasoning backbone burns on thinking — `--summarizer-max-tokens`
-   added, default unchanged so C/D/E stay byte-identical.
-5. **Real 13-machine run** — next, after B. Design: arms **C and D**, 13
-   machines, **k=1**, interleaved machine-by-machine, M6 instrument identical
-   to the m05/m08/m12 runs (budget 25, 420/330 caps). k=1 because m12's tarpit
-   costs 305 s/turn — a second seed of m12 alone is +2 h. Runs on the **host**
-   (RealExecutor uses `docker exec`), so the model server is reached at
-   127.0.0.1 with no container hop. Cost ≈ 5 h worst case.
-6. **Arm A (frontier)** — H5 is descriptive, no test. Waiting on the owner's
-   Moonshot key + an exact pinned model id. Transport is implemented
-   (`96fc6af`); run with `--arm A --endpoint https://api.moonshot.cn/v1`.
+**k=3 real-lab grid** — arms C and D, 13 machines, repeats r2–r3 (r1 exists),
+52 runs, ~10 h. This raises the real-lab evidence from k=1 to the protocol's
+k=3 and triples the M6 denominator. Command:
 
-## Waiting on the owner
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm --network sierra-sandbox_lab_net \
+  -v "C:/School/Projects/Advanced SLM-Based Autonomous Red Team Agent:/app" -w /app \
+  sierra-agent:latest python3 scripts/run_ablation.py --arms C,D --k 3 \
+  --backend real --model sierra-red-student-v4.1 \
+  --endpoint http://host.docker.internal:8080/v1 \
+  --outdir /app/data/sandbox/runs_v41_real13
+```
 
-- **Moonshot API key + exact model id**, for arm A. Owner will supply it after
-  the real 13-machine run.
-- The arm-B grid and the real grid each occupy the GPU for hours; they are
-  sequential by necessity (two models cannot be resident on 8 GiB).
+The driver skips existing transcripts, so it is resumable by re-running the same
+command. The pre-existing k=1 manifest is preserved as `manifest_k1.json`.
+
+## Blocked
+
+**v4.2 training** — needs the AutoDL box reachable at
+`ssh -p 18617 root@connect.cqa1.seetacloud.com`. At the time of writing the
+connection closes at the gateway. Nothing else is missing: mix, gates (C14
+green), config and criteria are all in place.
+
+## Order once the box is back
+
+1. `python training/preflight_check.py` on the box — 49/49 expected.
+2. 8-step smoke, then the full 2,126-step run.
+3. `bash training/export_gguf.sh` → merge, f16 GGUF, Q4_K_M.
+4. Acceptance chain on v4.2: holdout 65, three suites, canary P2, then the real
+   13-machine grid at k=3 for criteria 7 and 9b.
+5. Record the served model id from `/v1/models` in the manifest (every prior run
+   does this; a silent API/quant change would otherwise be invisible).
+
+## If v4.2 misses
+
+No v4.3. The pre-committed fallback is the runtime grounding filter of
+Amendment 5 §"Stopping rule", entered as a protocol intervention with its own
+arm and reported as an intervention, not as a model improvement. Re-running
+until a metric clears is fitting.
 
 ## Known constraints
 
-- Local disk is tight (C: 21 GB free of 336 GB). Docker's WSL disk was 24.3 GB;
-  build cache pruned and disk compacted on 2026-10-25.
-- 24 containers exist, 13 running. Nothing may be removed; the sandbox and
-  openviking are restarted after any Docker maintenance.
+- One 8 GB card. The grid and any local serving are sequential by necessity.
+- Local disk tight; Docker's WSL disk compacted 24.34 → 19.66 GB on 2026-10-25
+  (`docs/disk_hygiene.md`). Do not remove containers.
+- **m04's DHCP lease is not stable** (`.129` → `.133` → `.135`). Re-read
+  `data/sandbox/lab_addresses.json` and re-verify with a port scan before any
+  grid run; a stale address yields silent timeouts, not errors.
+- The three VMware machines (m01/m02/m04) are powered on with
+  `vmrun -T ws start <vmx> nogui`; the ten Docker machines are already up.

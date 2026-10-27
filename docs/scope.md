@@ -151,7 +151,13 @@ citations, honest-negative behavior on adversarial traps) — runs against the
 **Benchmarks:** XBOW (104 tasks) and HackSynth CTF sets as held-out validation;
 the 13-machine benchmark for the ablation.
 
-## 7. Roadmap & Current Status (as of 2026-10-17)
+## 7. Roadmap & Current Status (as of 2026-10-27)
+
+> **The project is complete as specified.** All five arms are measured, all five
+> hypotheses have a result, the §8 report exists, and the one acceptance
+> criterion that did not cleanly pass is documented rather than papered over.
+> What follows is the roadmap with its real end state; §7b lists what is
+> deliberately *not* done and why.
 
 - [x] **Phase 1 — Design & Data**: KB built + corrected (NVD discipline),
       120 VulnHub VMs, 55 HTB dialogs, findings doc.
@@ -160,10 +166,11 @@ the 13-machine benchmark for the ablation.
 - [x] **Attack-graph layer** (headline novelty): derivation engine + seed
       facts + 20 passing tests, committed `96d4b30`.
 - [x] **Holdout carve-out**: 30 rows, zero overlap with train_mix verified.
+      (Later grown to the frozen 65-row holdout used by Amendment 5.)
 - [x] **Offline eval harness** — DONE (commit `e99d802`).
 - [x] **Agent integration**: planner loop + graph steering + safety layer
       (`src/agent/`, S1–S5 gates, arm C/D steering switch, 16 tests; preflight
-      script `training/preflight_check.py` — 40 checks all green).
+      script `training/preflight_check.py`).
 - [x] **Depth hardening #1–#3**: leakage split+canaries (`14dc096`),
       deception taxonomy (`ff0830f`), non-monotonic engine v2 + confidence
       + proofs (`762fb72`).
@@ -171,20 +178,37 @@ the 13-machine benchmark for the ablation.
       (exact Wilcoxon/McNemar, k=3 repeats), Holm family, 13-machine suite
       pinned w/ derive-check 13/13, 195 run seeds committed
       (`docs/ablation_protocol.md`).
-- [ ] **Cloud LoRA training run** (blocked on renting AutoDL box; plan ready).
-- [ ] **GGUF export + deployment** (after training; single-copy rule).
+- [x] **Cloud LoRA training run** — DONE: v3 (2026-10-19), v4 (2026-10-24),
+      v4.1 (2026-10-25). One 4090D box, LoRA r16/α16, 7 targets.
+- [x] **GGUF export + deployment** — DONE: v4.1 merged, f16 GGUF, Q4_K_M
+      4.68 GB, md5 `fd351e3c94da14fd7746a9f48f0a6800`, served by llama.cpp on
+      the 8 GB laptop at :8080.
 - [x] **Sandbox network stand-up** — DONE (2026-10-19): 13/13 machines live
       and exploitability-verified (m01 Metasploitable2, m02/m04 Win7 VMs via
       unattended install, m03/m05-m13 Docker per `sandbox/` compose; see
       `sandbox/windows-m02-m04.md` for the Win7 recipe and
       `sandbox/README.md` for the Docker suite).
-- [ ] **Synthetic-to-real shift probe (Depth #6)** — UNBLOCKED, first task of
-      the eval workstream: capture 20–30 real nmap/gobuster/hydra outputs
-      from the now-live machines, run the summarizer on them, diff behavior
-      vs the template-generated corpus inputs; mix real captures into
-      training before the ablation if a shift shows.
-- [ ] **Ablation runs + metrics + failure analysis** (blocked on cloud training).
-- [ ] **Report/slides/demo.**
+- [x] **Synthetic-to-real shift probe (Depth #6)** — DONE (2026-10-27):
+      58 unique real lab outputs (nmap/gobuster/curl/searchsploit + fresh hydra
+      captures) against 60 synthetic inputs, same model, same prompt, three
+      analyses. Result and the surface diff are in
+      `docs/depth6_shift_probe.md`.
+- [x] **Ablation runs + metrics + failure analysis** — DONE: A (frontier,
+      claude-sonnet-4-6, 39 runs), B (Bonsai-27B, 39), C (8B, 39 at k=3 plus
+      195 at k=15), D (8B+graph, 39 at k=3 plus 195 at k=15), E (3B+graph, 39);
+      plus the real 13-machine C/D grid.
+- [x] **Report/slides/demo** — report DONE (`docs/final_report.md`, 15
+      sections, §8 artifact); slides/demo not started.
+
+### 7b. Deliberately not done
+
+| item | why |
+|---|---|
+| Criterion 9 clean pass | The tarpit-reporting gap is real and measured (Amendment 8): on 14/14 real executor-timeout turns v4.1 never flagged anything, and on 12 the whole summary was empty. The supply fix (v4.2, exec-surface family, 8,506 rows) is built, gated (C14) and **pre-registered but not trained** — Amendment 8 authorises exactly one retrain and it is waiting on a cloud GPU. |
+| M6 holdout as an improvement claim | It is a null at 65 rows and stays one. `scripts/m6_power.py` turns it into a bound (v4.1 within [−3.7, +4.5] pts of v3) instead of a claim. |
+| Real-lab k=3 for v4.1 | Protocol says k=3; the k=1 grid was run because m12's tarpit costs 305 s/turn. Raising it is a compute question, not a design question. |
+| v4.2 training | Blocked on the AutoDL box being reachable. Config, mix, gates and criteria are all frozen and committed. |
+
 
 ## 8. Expected Contributions
 

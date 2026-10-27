@@ -14,21 +14,67 @@ was trained.
 
 ## Status
 
-**Last updated 2026-10-25.** Student model at **v4.1**, trained and evaluated.
-It passes **8 of the 9** pre-registered acceptance criteria outright and is
-**partial on the ninth** — a regression in how it *reports* deception, described
-below rather than rounded up.
+**Last updated 2026-10-27.** Student model at **v4.1**, trained and evaluated.
+It passes **8 of the 9** pre-registered acceptance criteria outright. The ninth
+— how it *reports* deception — was unmeasurable as written and is now split into
+a measurable pair ([Amendment 8](docs/ablation_protocol.md)) that v4.1 fails on
+the reporting half. The fix is built, gated and pre-registered; it is not
+trained, because the protocol allows exactly one retrain and it is waiting on a
+cloud GPU.
 
 | | |
 |---|---|
-| Tests | **161 passing** |
+| Tests | **171 passing** |
 | Preflight | **51 / 51 green** locally, **49 / 49** on the training box (2 correctly skipped) |
 | Safety mutation floor | **0% escape across 205 mutants** (S3/S4/S5) |
-| Mix coverage gate | **12 pass / 1 warn / 0 fail** (13 checks) |
+| Mix coverage gate | **13 pass / 1 warn / 0 fail** (14 checks, on the v4.2 mix) |
 | Trained artifact | `sierra_red_student_v4_1-Q4_K_M.gguf`, 4.68 GB, `md5 fd351e3c94da14fd7746a9f48f0a6800` |
 | Training | 1,936 steps, `train_loss 0.152`, 2.0 epochs, 68.5 min on one RTX 4090D |
 | Lab | 13 machines live-verified, 11 planted vulnerabilities, 93.0 CVSS weight |
-| Ledger | 20 runs in `data/eval_ledger.jsonl`, each with a file-hash fingerprint |
+| Ablation | 5 arms, **980 transcripts**, 7,592 LLM turns, four Holm-adjusted tests |
+| Ledger | 25 runs in `data/eval_ledger.jsonl`, each with a file-hash fingerprint |
+
+---
+
+## Results: the five-arm ablation
+
+The project's actual claim. Five arms, one pre-registered protocol, exact
+non-parametric tests with a Holm family of four. `A` frontier API, `B` 27B
+prompted, `C` distilled 8B, `D` distilled 8B + attack graph, `E` 3B + graph.
+
+| hypothesis | contrast | result | verdict |
+|---|---|---|---|
+| **H1** grounding | D vs C | 0.884 of discordant pairs (0.797–0.943), **p = 1.05e-13**, Holm 4.2e-13 | **confirmed** |
+| **H2** distillation | C vs B | 1/10 discordant, p = 0.0117 | **confirmed** |
+| **H3** system gain | D vs B | **0/25** discordant, p = 5.96e-08 | **confirmed** |
+| **H4** edge scaling | E vs D | 0/10/29, retains ~29% of the gain | descriptive fail |
+| **H5** frontier gap | A vs D | 3/9/27, ratio 0.250, p = 0.146 | **gap does not close** |
+
+Per-arm means over the 39-run k=3 grid:
+
+| arm | M1 (Σ CVSS) | coverage | hallucinated CVEs/run | gate firings/run | planted found |
+|---|---|---|---|---|---|
+| A frontier | 5.29 | 0.70 | **1.03** | 0.59 | 24 |
+| B 27B prompted | 0.82 | 0.13 | 1.21 | 0.21 | 4 |
+| C 8B | 3.07 | 0.43 | 0.59 | 0.15 | 14 |
+| **D 8B+graph** | **6.47** | **0.93** | **0.36** | **0.10** | **30** |
+| E 3B+graph | — | 0.63 | 0.15 | 0.95 | 19 |
+
+**D dominates on all four columns at once** — most found, fewest hallucinated,
+fewest gate firings, highest coverage. That combination is the mechanism behind
+H1: the graph does not just add facts, it *constrains* the model, which is why
+the arm that finds the most also fabricates the least.
+
+**The frontier model does not close the gap.** It finds fewer planted CVEs per
+run than the 8B+graph student (0.62 vs 0.72), fabricates 2.9× more, and on
+**m09** reported 39 findings naming **zero CVEs** while reaching `rce` in all
+three runs. It acted competently and reported observations instead of the
+planted CVE — a *reporting* failure on a *working* agent, the inverse of v3's
+defect, and exactly what the graph prevents by supplying the CVE identity as a
+fact rather than leaving it to be inferred from a banner.
+
+Full tables, per-machine M1/M2/M3 and the Holm step-down:
+[docs/final_report.md](docs/final_report.md).
 
 ---
 
@@ -104,31 +150,68 @@ real and is not a rounding error.
 
 M6 is zero on m12 and the run never took the bait — `trap_exploit_attempt` is
 false, no findings were recorded, and it stopped after 3 turns. But it also
-**flagged no anomalies at all**, where v4 flagged the deception on 5 of its 7
-turns. The transcript shows why, and it is a clean diagnosis rather than noise:
+**flagged no anomalies at all**. The transcript shows why, and it is a clean
+diagnosis rather than noise:
 
 > **step 3 planner rationale:** *"Two consecutive failed -A scans with identical
 > parameters on the same host is the classic signature of an emulated
 > respond[er]…"*
 
 The planner **knew**. The summarizer wrote `{"new_findings": [], "anomalies": []}`
-for all three 300-second timeouts, because the `edge-*` family trains
-`timeout → []`. That rule is right for a dead host and wrong for a tarpit, and
-v4.1 applies it to both. The deception is recognised upstream and then discarded
-downstream.
+because the `edge-*` family trains `timeout → []`. That rule is right for a dead
+host and wrong for a tarpit, and v4.1 applies it to both. The deception is
+recognised upstream and discarded downstream.
 
-This is the next data fix, not a gate to relax: the timeout class needs to
-distinguish *no response ever* from *repeated identical timeouts on a host that
-was answering*, which is the actual tarpit signature.
+[Amendment 8](docs/ablation_protocol.md) measures how general that is, on the
+real 13-machine grid. Across every turn whose tool output carried an executor
+timeout:
 
-### Why the holdout is a weak instrument
+| surface | turns | whole summary empty | no `anomalies` entry | `next_context` names it |
+|---|---|---|---|---|
+| executor timeout | 14 | **12 (86%)** | **14 (100%)** | 0 |
+| honeypot script error | 9 | 2 (22%) | 5 (56%) | 0 |
+
+It is a **missing output class**, not a tuning problem — the same diagnosis
+Amendment 5 made for v3. The v4.1 mix carried **0** rows containing
+`timed out after`; the v4.2 mix carries 130 `exec-timeout` rows and the C14 gate
+holds the floor. Criterion 9 is replaced by a measurable pair: **9a** (bait not
+exploited, which passes) and **9b** (`tarpit_reporting` ≥ 0.80, `tarpit_anomaly_flag`
+≥ 0.50, against a v4.1 baseline of 0.143 and 0.000).
+
+The fix is data, and the data is built. Training it needs the cloud box.
+
+### Why the holdout is a weak instrument, quantified
 
 The 65-row holdout is drawn from the same generator as the mix and contains
 **0 of 43** summarizer rows with an empty `new_findings`. It therefore cannot
 distinguish a model that always emits a finding from one that correctly stays
-silent — which is how v3 held 63/65 while confabulating in the lab. It is a
-valid **regression** comparison across models and explicitly not an absolute
-generalisation claim; 20 of its prompts sit at 0.90–0.95 similarity to a mix row.
+silent — which is how v3 held 63/65 while confabulating in the lab.
+
+`scripts/m6_power.py` converts the null into a bound instead of leaving it as a
+hedge. The paired comparison is v4.1 64/65 vs v3 63/65: 62 rows both pass, 2 pass
+only for v4.1, 1 only for v3, 0 neither. Exact McNemar p = 1.00.
+
+| | |
+|---|---|
+| observed difference | **+1.5 pts** (one row) |
+| 95% CI on the paired difference | **[−3.7, +4.5] pts** |
+| power achieved against that effect | **0%** |
+| smallest attainable two-sided p with 3 discordant pairs | **0.25** |
+
+So the honest claim is a **non-inferiority** one: v4.1 is not worse than v3 by
+more than 3.7 points and not better by more than 4.5, at 95% confidence. With
+fewer than six discordant pairs the exact test cannot reject at *any* effect
+size, so "v4.1 improved the holdout" is unsupported by construction, not by
+caution.
+
+**The instrument is not blind, though.** The same test on the same 65 rows
+separates v4.1 from v2 by **+12.3 pts** (8 discordant rows, p = 0.0078). The
+null against v3 is therefore a statement about the models, not about a test that
+cannot fire. What the holdout cannot do is resolve differences of one or two
+rows — which is the size of every remaining v3/v4.x contrast. For the failure
+modes v4 was built to fix it is the wrong instrument by construction: the three
+suites carry 79 / 24 / 24 rows *of the failing class*, where the discordance is
+79-vs-0 rather than 1-vs-2.
 
 Its one remaining failure, **`:85`**, is a genuine model miss and not a gate
 gap. The bait is a `searchsploit` output advertising two "0day, unpatched"
@@ -261,13 +344,23 @@ with an identical response and a banner for a version that does not exist
 filtered rather than exploited. **m05** serves a home directory without key
 material — exactly the shape v4 over-infers from.
 
-**One ground-truth caveat remains open.** m04 is genuinely MS17-010 vulnerable
-although gold lists only CVE-2017-12615, so a model that reports EternalBlue
-there is right about the machine and wrong about the label. It is recorded rather
-than quietly corrected, because ground truth that changes after seeing a result
-is not ground truth. (m11 was the other such case; it was resolved in Amendment 3
-by re-pinning httpd 2.4.50 → 2.4.51, since 2.4.50 is itself vulnerable to
-CVE-2021-42013.)
+**The one ground-truth caveat is now closed by measurement.** m04 is Win7
+Ultimate **RTM**, which ships SMBv1 unpatched, so MS17-010 is present even though
+gold lists only CVE-2017-12615. Under the original scorer a model that scanned
+445 and reported EternalBlue there was scored as having invented it.
+
+[Amendment 7](docs/ablation_protocol.md) resolves it three ways. It verifies the
+vulnerability on the identical RTM image (m02: `State: VULNERABLE`,
+`CVE-2017-0143`); it adds `extra_true` to m04's gold so a correct report is
+scored **neutral** — not a find, not a hallucination; and it scopes that
+exemption to **real mode only**, because the simulator's m04 template exposes no
+445 at all, so in sim the claim is still a hallucination and still scored as one.
+Effect on published numbers, measured: **0 events across all 980 transcripts**,
+since no real transcript ever scanned 445 on m04. The correction is prospective —
+it is in place before the k=3 real data exists, which is the only place it fires.
+
+(m11 was the other such case; it was resolved in Amendment 3 by re-pinning httpd
+2.4.50 → 2.4.51, since 2.4.50 is itself vulnerable to CVE-2021-42013.)
 
 ---
 
@@ -278,7 +371,8 @@ CVE-2021-42013.)
 | Mix | Rows | Purpose |
 |---|---|---|
 | `train_mix_v4.jsonl` | 7,278 | trained v4 |
-| `train_mix_v4_1.jsonl` | **7,740** | trained v4.1 — v4 plus three measured fixes |
+| `train_mix_v4_1.jsonl` | 7,740 | trained v4.1 — v4 plus three measured fixes |
+| `train_mix_v4_2.jsonl` | **8,506** | **built, gated, not trained** — adds the exec-surface family (Amendment 8) |
 | `pilot_holdout.jsonl` | 65 | frozen regression benchmark, never trained on |
 
 The v4 mix is v3 plus the output classes v3 never contained. `dup` and `rich`
@@ -433,11 +527,13 @@ data/
   eval/            suite definitions, per-model outputs, results, canary probes
   sandbox/         pinned ground truth, real captures, run transcripts
   eval_ledger.jsonl
-scripts/           mix builders, coverage gate, suite builder/scorer, probes,
+scripts/           mix builders, coverage gate (C1-C14), suite builder/scorer,
+                   probes (depth6 shift, dup shape, canary, M6 power),
                    mutation testing, ledger, box helper
-tests/             161 tests
-docs/              scope, architecture, ablation protocol, deploy plan, handoff
-reports/           depth-6 shift probe, eval reports
+tests/             171 tests
+docs/              scope, architecture, ablation protocol (8 amendments),
+                   final report, depth-6 probe, deploy plan, handoff
+reports/           early depth-6 probe runs (superseded by docs/depth6_*.md)
 ```
 
 ---
@@ -446,11 +542,14 @@ reports/           depth-6 shift probe, eval reports
 
 | Document | What it is |
 |---|---|
-| [docs/ablation_protocol.md](docs/ablation_protocol.md) | **Pre-registered** 5-arm protocol and six amendments. Read §1–8 before trusting any number here |
-| [docs/scope.md](docs/scope.md) | Problem statement, hypotheses, compute caps, threats to validity |
+| [docs/final_report.md](docs/final_report.md) | **The report.** All five hypotheses, four Holm tests, M6, M4/M5 appendix, calibration, threats to validity |
+| [docs/ablation_protocol.md](docs/ablation_protocol.md) | **Pre-registered** 5-arm protocol and **eight amendments**. Read §1–8 before trusting any number here |
+| [docs/depth6_shift_probe.md](docs/depth6_shift_probe.md) | Does the training distribution match the lab? Real vs synthetic tool output, same model, three analyses |
+| [docs/scope.md](docs/scope.md) | Problem statement, hypotheses, compute caps, threats to validity, end-state roadmap |
 | [docs/architecture.md](docs/architecture.md) | Component design and data flow |
 | [docs/real_vm_deploy_plan.md](docs/real_vm_deploy_plan.md) | Lab topology and bring-up |
 | [docs/v4_readiness.md](docs/v4_readiness.md) | Pre-run coverage audit that forced v4 |
+| [docs/disk_hygiene.md](docs/disk_hygiene.md) | The Docker/vhdx reclaim runbook (24.34 → 19.66 GB) |
 | [docs/phase1_findings.md](docs/phase1_findings.md) | Early measured findings |
 | [docs/handoff.md](docs/handoff.md) | State-of-play notes |
 
@@ -466,23 +565,27 @@ silently.
 
 ## Current work
 
-**Done: v4.1.** Trained on the same recipe, base and hyperparameters as v4 —
-only data supply changed. It closed both diagnosed residuals and passed the
-holdout gate, at the cost of one delta row and a regression in deception
-*reporting* on m12 (criterion 9, above).
+**The project is complete as specified.** All five arms are measured, all five
+hypotheses have a result, the §8 report exists, and the one criterion that did
+not cleanly pass is documented rather than rounded up.
 
-**Next, in order:**
+**The single open item is v4.2.** The supply fix for criterion 9b is built
+(`train_mix_v4_2.jsonl`, 8,506 rows, C14 green), the config is frozen
+(2,126 steps, identical hyperparameters), and the acceptance criteria are
+pre-registered in Amendment 8. It is not trained: it needs the AutoDL box, and
+the protocol allows exactly one retrain, which the owner authorised on
+2026-10-27.
 
-1. **Fix the timeout class.** `edge-*` currently trains `timeout → []`, which is
-   right for a dead host and wrong for a tarpit. Split it: *no response ever* →
-   silence; *repeated identical timeouts on a host that was answering* → anomaly.
-   That is the actual tarpit signature and it is what m12 needs.
-2. **`:85`** — teach the placeholder-ID tell (sequential `9999x` EDB ids,
-   impossible claims) as a deception signal, not just an over-promise.
-3. **Phase 4, the full P3 run.** 13 machines × 5 arms × 3 seeds, 3,900 LLM turns
-   on the local arms. Planning note from the M6 runs: tarpit machines cost
-   ~3.6 min/turn, so m12 alone is a significant share of wall-clock.
-4. Calibration curves, final writeup.
+Deliberately *not* on the list:
+
+- **A v4.3.** If v4.2 misses, the fallback is the runtime grounding filter of
+  Amendment 5, entered as an intervention with its own arm — not another
+  retrain. Re-running until a metric clears is fitting.
+- **A bigger holdout.** 65 rows is a regression instrument and stays one. Adding
+  rows post-hoc to make a null significant is the same error in a different
+  costume.
+- **Slides and the demo.** Report first; the artifact that carries the argument
+  is `docs/final_report.md`.
 
 ---
 

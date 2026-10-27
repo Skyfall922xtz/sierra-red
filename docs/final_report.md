@@ -179,6 +179,27 @@ C **1/92 = 0.0109** (gate ≤ 0.20), D **0/59 = 0.0000** (gate ≤ 0.05). Both p
 by wide margins across all 13 machines, with `root` on m07 and `rce` on m09
 reached by both arms.
 
+**(c) What the null rules out.** `scripts/m6_power.py` converts 8(a) from a
+hedge into a bound. The paired table is 62 both-pass, 2 v4.1-only, 1 v3-only,
+0 neither; exact McNemar p = 1.00.
+
+| | |
+|---|---|
+| observed difference | +1.5 pts (one row) |
+| 95% CI on the paired difference | **[−3.7, +4.5] pts** |
+| power achieved against that effect size | **0%** |
+| smallest attainable two-sided p at 3 discordant pairs | **0.25** |
+
+The licensed claim is **non-inferiority within ±4.5 points**, not improvement.
+With fewer than six discordant pairs the exact test cannot reject at any effect
+size, so "v4.1 improved the holdout" is unsupported by construction.
+
+The instrument is not blind: the same test on the same 65 rows separates v4.1
+from v2 by **+12.3 pts** (8 discordant rows, p = 0.0078). The null against v3 is
+therefore a statement about the models rather than about a test that cannot
+fire; what the holdout cannot resolve is a one- or two-row difference, which is
+the size of every remaining v3/v4.x contrast.
+
 ## 9. Failure-mode appendix — M4 / M5
 
 Runs r1–r3, all 13 machines (39 runs per arm).
@@ -263,6 +284,10 @@ All are recorded in the ledger entries as well as here.
 1. **Real 13-machine run at k=1** (protocol says k=3). m12's tarpit costs
    ~305 s/turn; a second seed of m12 alone is +2 h. The simulator's k=15
    carries the statistical power; the real run is an M6 instrument check.
+   **In progress at the time of writing:** the grid is being raised to k=3
+   (52 additional runs, ~10 h), which triples the real-lab denominator and is
+   the same grid Amendment 8's criteria 7 and 9b are scored on. Until it
+   finishes, every real-lab number in this report is k=1 and is labelled so.
 2. **B and E ran as blocks, not interleaved** (protocol §2 requires
    interleaving). Two models cannot be resident on an 8 GiB card. Recorded in
    the ledger entries, not hidden.
@@ -280,10 +305,22 @@ All are recorded in the ledger entries as well as here.
    measured ~387 s/turn (20 h for the grid); claude-sonnet-4-6 via vyceai.com
    runs ~28 s/turn. The chosen model id was verified from the endpoint's own
    listing and pinned with its date.
-7. **v4.2 not authorised.** The criterion-9 fix (exec-surface family, 770 rows,
-   plus gate C14) is committed and parked in `train_mix_v4_2.jsonl`. Protocol
-   §5: a miss is not a retrain reason; training it would require an Amendment 7
-   stating the defect is a data-coverage bug with an independent gate.
+7. **v4.2 not trained, now authorised.** The criterion-9 fix (exec-surface
+   family, 770 rows, plus gate C14) is committed and parked in
+   `train_mix_v4_2.jsonl`. [Amendment 8](ablation_protocol.md) replaces the
+   unmeasurable criterion 9 with a measurable pair (9a bait-not-exploited, 9b
+   tarpit-reporting ≥ 0.80 / anomaly-flag ≥ 0.50) and authorises exactly one
+   retrain against it. It is not trained: it needs the cloud GPU. §5's
+   prohibition on retraining past a miss is unchanged and binds v4.2.
+8. **m04 gold corrected.** [Amendment 7](ablation_protocol.md): m04 is Win7
+   RTM and genuinely MS17-010 vulnerable, so a correct report was being scored
+   as a hallucination. Verified on m04 itself (`State: VULNERABLE`,
+   `CVE-2017-0143`); `extra_true` added and scored neutral **in real mode only**.
+   Measured effect on all 980 transcripts: **zero events**.
+9. **DHCP lease moved mid-session** (m04 `.133` → `.135`, same MAC). A stale
+   address produces silent timeouts rather than errors — the failure mode looks
+   like a clean run. `data/sandbox/lab_addresses.json` is re-read before every
+   grid run for this reason.
 
 ## 13. Threats to validity
 
@@ -303,6 +340,47 @@ All are recorded in the ledger entries as well as here.
 - **The graph encodes 8 NVD-verified CVEs.** Its advantage is bounded by that
   seed set; machines whose planted vulnerability is outside it (m02's
   detector-gated EternalBlue is the visible case) get no help.
+
+### 13.1 Does the simulator's output distribution match the lab? (Depth #6)
+
+Every statistic here except the real-lab M6 is measured on simulator output, and
+the simulator's output was written by the same person who wrote the corpus. The
+probe that makes that acceptable or not is in
+[`depth6_shift_probe.md`](depth6_shift_probe.md); the result is that **the
+surface shifted and the behaviour did not.**
+
+*Surface.* Restricting both corpora to nmap output (46 real, 11 synthetic), the
+renderings are structurally different: real carries `Starting Nmap (xml …)`
+(0.96) and `Nmap scan report for` (0.91) and **never** the `PORT STATE SERVICE`
+header (0.00); synthetic carries the header (0.55) and the `nmap.org` banner
+(0.55) and **never** the `(xml` marker (0.00). The live executor parses nmap XML
+and re-renders a compact form; the corpus templates plain-text nmap.
+
+*Behaviour, with the prior held fixed* (58 real inputs vs 60 synthetic, same
+model, same prompt, same output cap):
+
+| metric | real | synthetic |
+|---|---|---|
+| grounded rate | **1.000** | 0.932 |
+| unsupported claims | **0 / 74** | 6 / 88 |
+| silent | **0.103** | 0.133 |
+| anomaly flagged | 0.224 | 0.150 |
+| JSON conformance | 0.966 | 1.000 |
+
+No degradation: the model makes fewer claims on real output, grounds all of
+them, and flags more anomalies. The one cost is 3.4 points of JSON conformance.
+
+*Behaviour as deployed.* Silence rises to 0.276 (real) and 0.317 (synthetic)
+once each side keeps its own prior — so what drives silence is the **prior
+regime**, not the surface, and it moves on both corpora. That converges with the
+Amendment 8 diagnosis from the opposite direction: rich real priors plus an
+unseen executor-timeout surface is exactly where the summarizer goes silent.
+
+*What this does not license.* It probes the summarizer in isolation on captured
+outputs; it does not re-run the loop, so it says nothing about planning or the
+repeat-probe behaviour. It is a probe that found no degradation, not an
+equivalence test (n = 58/60, one model, one quantisation). And H1's effect runs
+through the graph and the planner, which this does not cover.
 
 ## 14. Reproduction
 
