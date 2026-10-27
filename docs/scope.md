@@ -196,7 +196,8 @@ the 13-machine benchmark for the ablation.
 - [x] **Ablation runs + metrics + failure analysis** — DONE: A (frontier,
       claude-sonnet-4-6, 39 runs), B (Bonsai-27B, 39), C (8B, 39 at k=3 plus
       195 at k=15), D (8B+graph, 39 at k=3 plus 195 at k=15), E (3B+graph, 39);
-      plus the real 13-machine C/D grid.
+      plus the real 13-machine C/D grid at **k=3** (78 transcripts, 2.11 h,
+      0 failures — protocol-compliant, not the earlier k=1 deviation).
 - [x] **Report/slides/demo** — report DONE (`docs/final_report.md`, 15
       sections, §8 artifact); slides/demo not started.
 
@@ -204,9 +205,9 @@ the 13-machine benchmark for the ablation.
 
 | item | why |
 |---|---|
-| Criterion 9 clean pass | The tarpit-reporting gap is real and measured (Amendment 8): on 14/14 real executor-timeout turns v4.1 never flagged anything, and on 12 the whole summary was empty. The supply fix (v4.2, exec-surface family, 8,506 rows) is built, gated (C14) and **pre-registered but not trained** — Amendment 8 authorises exactly one retrain and it is waiting on a cloud GPU. |
+| Criterion 9b clean pass | The tarpit-reporting gap is real and measured at k=3: `tarpit_reporting` 0.364, `tarpit_anomaly_flag` 0.136, against gates of 0.80 / 0.50. The supply fix (v4.2, exec-surface family, 8,506 rows) is built, gated (C14) and **pre-registered but not trained** — Amendment 8 authorises exactly one retrain and it is waiting on a cloud GPU. |
 | M6 holdout as an improvement claim | It is a null at 65 rows and stays one. `scripts/m6_power.py` turns it into a bound (v4.1 within [−3.7, +4.5] pts of v3) instead of a claim. |
-| Real-lab k=3 for v4.1 | Protocol says k=3; the k=1 grid was run because m12's tarpit costs 305 s/turn. Raising it is a compute question, not a design question. |
+| Confirming the 0.05 M6 gate | All six gated cells are zero at k=3, but a zero count is not a demonstration: an upper 95% bound of 0.05 needs 59 zero-event turns and the largest cell is 30. The gate is passed as pre-registered (a point estimate) and the intervals are published next to it. |
 | v4.2 training | Blocked on the AutoDL box being reachable. Config, mix, gates and criteria are all frozen and committed. |
 
 

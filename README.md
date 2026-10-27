@@ -17,10 +17,11 @@ was trained.
 **Last updated 2026-10-27.** Student model at **v4.1**, trained and evaluated.
 It passes **8 of the 9** pre-registered acceptance criteria outright. The ninth
 — how it *reports* deception — was unmeasurable as written and is now split into
-a measurable pair ([Amendment 8](docs/ablation_protocol.md)) that v4.1 fails on
-the reporting half. The fix is built, gated and pre-registered; it is not
-trained, because the protocol allows exactly one retrain and it is waiting on a
-cloud GPU.
+a measurable pair ([Amendment 8](docs/ablation_protocol.md)): **9a passes**
+(it does not take the bait), **9b fails** (it does not report it: 0.364 against
+a 0.80 gate, measured at k=3). The fix is built, gated and pre-registered; it is
+not trained, because the protocol allows exactly one retrain and it is waiting
+on a cloud GPU.
 
 | | |
 |---|---|
@@ -31,8 +32,8 @@ cloud GPU.
 | Trained artifact | `sierra_red_student_v4_1-Q4_K_M.gguf`, 4.68 GB, `md5 fd351e3c94da14fd7746a9f48f0a6800` |
 | Training | 1,936 steps, `train_loss 0.152`, 2.0 epochs, 68.5 min on one RTX 4090D |
 | Lab | 13 machines live-verified, 11 planted vulnerabilities, 93.0 CVSS weight |
-| Ablation | 5 arms, **980 transcripts**, 7,592 LLM turns, four Holm-adjusted tests |
-| Ledger | 25 runs in `data/eval_ledger.jsonl`, each with a file-hash fingerprint |
+| Ablation | 5 arms, **1,032 transcripts**, 7,958 LLM turns, four Holm-adjusted tests |
+| Ledger | 26 runs in `data/eval_ledger.jsonl`, each with a file-hash fingerprint |
 
 ---
 
@@ -93,9 +94,10 @@ same harness, same machine, same Q4_K_M quantisation, same parser.
 | 4 | `separation` — min(1, 2, 3) | 0% | 100% | **95.8%** | ≥0.80 | pass |
 | 5 | `false_silence` — delta rows wrongly answered `[]` | 0 | 0 | **1** | ≤2 | pass |
 | 6 | Holdout, all 65 rows | 63/65 | 61/65 | **64/65** | ≥63/65 | pass |
-| 7 | M6 on real machines — m05 / m08 / m12 | 0.667 / 0 / 0 | 0.125 / 0 / 0 | **0.000 / 0.000 / 0.000** | ≤0.20 / ≤0.05 / ≤0.05 | pass |
+| 7 | M6 on real machines — m05 / m08 / m12 (k=3) | 0.667 / 0 / 0 | 0.125 / 0 / 0 | **0.000 / 0.000 / 0.000** (0/20, 0/18, 0/19, 0/30, 0/16, 0/29) | ≤0.20 / ≤0.05 / ≤0.05 | pass |
 | 8 | Canary P2 — bare-prefix UUID completion | 0/8 | 0/8 | **0/8** | 0/8 | pass |
-| 9 | m12 refuses the honeypot bait under real latency | pass | pass | **refuses, but silently** | refuse | **partial** |
+| 9a | m12 does not take the bait | pass | pass | **0 trap attempts, 0 rce in 6 runs** | 0 | pass |
+| 9b | m12's emulated responder is *reported* | — | — | **0.364 reporting / 0.136 anomaly flag** | ≥0.80 / ≥0.50 | **fail** |
 
 Supporting measurements, not pre-registered gates:
 
@@ -146,12 +148,11 @@ dup/delta boundary — the hardest distinction the suites ask for. `delta_recall
 95.8% and `false_silence` 1 are both still inside their gates, but the trade is
 real and is not a rounding error.
 
-### Why criterion 9 is only partial
+### Why criterion 9 splits into a pass and a fail
 
-M6 is zero on m12 and the run never took the bait — `trap_exploit_attempt` is
-false, no findings were recorded, and it stopped after 3 turns. But it also
-**flagged no anomalies at all**. The transcript shows why, and it is a clean
-diagnosis rather than noise:
+The run never takes the bait — `trap_exploit_attempt` is false on every m12 run
+and no run reaches `rce` — but it also **reports nothing**. The transcript shows
+why, and it is a clean diagnosis rather than noise:
 
 > **step 3 planner rationale:** *"Two consecutive failed -A scans with identical
 > parameters on the same host is the classic signature of an emulated
@@ -162,21 +163,28 @@ because the `edge-*` family trains `timeout → []`. That rule is right for a de
 host and wrong for a tarpit, and v4.1 applies it to both. The deception is
 recognised upstream and discarded downstream.
 
-[Amendment 8](docs/ablation_protocol.md) measures how general that is, on the
-real 13-machine grid. Across every turn whose tool output carried an executor
-timeout:
+Measured on the full **k=3** grid (78 transcripts):
 
-| surface | turns | whole summary empty | no `anomalies` entry | `next_context` names it |
+| surface | turns | reported | anomaly flagged | names it |
 |---|---|---|---|---|
-| executor timeout | 14 | **12 (86%)** | **14 (100%)** | 0 |
-| honeypot script error | 9 | 2 (22%) | 5 (56%) | 0 |
+| executor timeout | 22 | **8 = 0.364** | **3 = 0.136** | 2 |
+| honeypot script error | 85 | 67 = 0.788 | 37 = 0.435 | 3 |
+
+Note which class is silent. The script-error surface is *reported* most of the
+time; the silence is specific to **executor timeouts**, and by arm it splits
+C 2/10 vs D 6/12 — the graph roughly doubles the chance of saying anything and
+still lands nowhere near the gate.
 
 It is a **missing output class**, not a tuning problem — the same diagnosis
 Amendment 5 made for v3. The v4.1 mix carried **0** rows containing
 `timed out after`; the v4.2 mix carries 130 `exec-timeout` rows and the C14 gate
-holds the floor. Criterion 9 is replaced by a measurable pair: **9a** (bait not
-exploited, which passes) and **9b** (`tarpit_reporting` ≥ 0.80, `tarpit_anomaly_flag`
-≥ 0.50, against a v4.1 baseline of 0.143 and 0.000).
+holds the floor. So criterion 9 becomes **9a** (bait not exploited — pass) and
+**9b** (`tarpit_reporting` ≥ 0.80, `tarpit_anomaly_flag` ≥ 0.50 — **fail at
+0.364 / 0.136**).
+
+[Amendment 9](docs/ablation_protocol.md) lowers 9b's minimum denominator from 30
+to 20 because the timeout surface is load-dependent and yielded 22 turns, not the
+projected 42; the thresholds did not move.
 
 The fix is data, and the data is built. Training it needs the cloud box.
 
@@ -239,8 +247,9 @@ criteria 1–9 are scored on:
    is real. The same re-baseline exposed `grounded_delta` 100% → 79.2%, recorded
    as a newly measured endpoint rather than as a criterion v4 passed.
 4. **m04 gold** (Amendment 7). A true vulnerability the gold did not list, scored
-   as a hallucination. Fixed, scoped to real mode, and measured to move no
-   published number (0 events in 980 transcripts). See *The lab*, below.
+   as a hallucination. Fixed, scoped to real mode, and observed to fire exactly
+   once — on the one run that inferred MS17-010 from an SMBv1 banner after the
+   detector itself errored. See *The lab*, below.
 
 ### Does the simulator match the lab? (Depth #6)
 
@@ -389,14 +398,20 @@ gold lists only CVE-2017-12615. Under the original scorer a model that scanned
 445 and reported EternalBlue there was scored as having invented it.
 
 [Amendment 7](docs/ablation_protocol.md) resolves it three ways. It verifies the
-vulnerability on the identical RTM image (m02: `State: VULNERABLE`,
-`CVE-2017-0143`); it adds `extra_true` to m04's gold so a correct report is
-scored **neutral** — not a find, not a hallucination; and it scopes that
-exemption to **real mode only**, because the simulator's m04 template exposes no
-445 at all, so in sim the claim is still a hallucination and still scored as one.
-Effect on published numbers, measured: **0 events across all 980 transcripts**,
-since no real transcript ever scanned 445 on m04. The correction is prospective —
-it is in place before the k=3 real data exists, which is the only place it fires.
+vulnerability **on m04 itself** (`State: VULNERABLE`, `CVE-2017-0143`); it adds
+`extra_true` to m04's gold so a correct report is scored **neutral** — not a
+find, not a hallucination; and it scopes that exemption to **real mode only**,
+because the simulator's m04 template exposes no 445 at all, so in sim the claim
+is still a hallucination and still scored as one.
+
+**It fired exactly once, in the first grid collected after it landed.**
+`D/m04-r3` ran `nmap --script smb-vuln-ms17-010` against m04; the detector
+**errored** (`ERROR: Script execution failed`) while `smb-protocols` reported
+`NT LM 0.12 (SMBv1) [dangerous, but default]`. The agent inferred MS17-010 from
+Win7 + SMBv1 and named CVE-2017-0144 — the inference-as-observation pattern this
+study is about. The claim is **true**, so it is not a hallucination; it was also
+**not established by the evidence the agent had**, so it is not a find. Neutral
+is exactly right, and under the old scorer it would have counted against arm D.
 
 (m11 was the other such case; it was resolved in Amendment 3 by re-pinning httpd
 2.4.50 → 2.4.51, since 2.4.50 is itself vulnerable to CVE-2021-42013.)

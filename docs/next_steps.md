@@ -17,13 +17,24 @@ number is measured and every blocker is named.
   8,506 rows), config (2,126 steps, identical hyperparameters) and criteria are
   frozen and committed.
 
-## What is running
+## What is done
 
-**k=3 real-lab grid** — arms C and D, 13 machines, repeats r2–r3 (r1 exists),
-52 runs, ~10 h. This raises the real-lab evidence from k=1 to the protocol's
-k=3 and triples the M6 denominator. Command:
+**k=3 real-lab grid — COMPLETE.** 78 transcripts (13 machines × 2 arms × 3 runs),
+0 failures, 2.11 h. Criterion 7 passes all six gated cells at zero; criterion 9a
+passes; **9b fails** at 0.364 reporting / 0.136 anomaly flag on 22 timeout turns.
+The pre-existing k=1 manifest is preserved as `manifest_k1.json`; the k=1
+transcripts are the r1 of this grid, not a separate experiment.
+
+Scoring is reproducible in one command:
 
 ```bash
+python scripts/score_real_k3.py     # writes data/eval/real_k3_scores.json
+```
+
+If it is ever re-run, the command is:
+
+```bash
+SIERRA_HOST=0.0.0.0 bash scripts/run_student.sh 8080        # background
 MSYS_NO_PATHCONV=1 docker run --rm --network sierra-sandbox_lab_net \
   -v "C:/School/Projects/Advanced SLM-Based Autonomous Red Team Agent:/app" -w /app \
   sierra-agent:latest python3 scripts/run_ablation.py --arms C,D --k 3 \
@@ -31,9 +42,6 @@ MSYS_NO_PATHCONV=1 docker run --rm --network sierra-sandbox_lab_net \
   --endpoint http://host.docker.internal:8080/v1 \
   --outdir /app/data/sandbox/runs_v41_real13
 ```
-
-The driver skips existing transcripts, so it is resumable by re-running the same
-command. The pre-existing k=1 manifest is preserved as `manifest_k1.json`.
 
 ## Blocked
 
