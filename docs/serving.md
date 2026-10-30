@@ -16,26 +16,83 @@ different `parent_model` is the wrong file.
 
 ---
 
-## Where the models live
+## Where the models live — and why `ollama serve` says "path not specified"
 
-`C:\Users\asus\.ollama` is a **junction to `E:\ollama`**, and
-`OLLAMA_MODELS=E:\ollama\models` is set at user scope.
+The store is **`E:\ollama`**. `C:\Users\asus\.ollama` is a **junction** to it.
 
-Set it explicitly. Ollama 0.40.4 cannot read manifests through the junction — it
-logs `bad manifest ... The system cannot find the path specified` for *every*
-model and `/api/tags` returns an empty list while the files sit there intact.
-Pointing `OLLAMA_MODELS` straight at `E:` fixes it.
+**Ollama 0.40.4 cannot read manifests through that junction.** It walks
+`C:\Users\asus\.ollama\models`, fails on every manifest, and logs:
+
+```
+level=WARN msg="bad manifest" name=registry.ollama.ai/library/bge-m3:latest
+     error="The system cannot find the path specified."
+```
+
+`/api/tags` then returns `{"models":[]}` and `ollama list` prints only a header,
+while the files are perfectly readable from any other program. Pointing
+`OLLAMA_MODELS` at the real path makes the warnings disappear — verified by
+starting the server both ways and diffing the log.
+
+Two things fix it permanently:
+
+**1. User-scope env var** (covers every shell opened afterwards):
 
 ```powershell
 [Environment]::SetEnvironmentVariable("OLLAMA_MODELS","E:\ollama\models","User")
-ollama serve        # restart required; the env is read at startup
 ```
+
+**2. A launcher shim first on PATH** (covers shells that were already open when
+you set it — which is the case that keeps biting):
+
+`deploy/ollama-shim.cmd` → copy to `%USERPROFILE%\bin\ollama.cmd`, and prepend
+that directory to the user PATH. It shadows `ollama.exe` for cmd and PowerShell,
+sets `OLLAMA_MODELS` only when the caller has not, and forwards every argument.
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\bin" | Out-Null
+Copy-Item deploy\ollama-shim.cmd "$env:USERPROFILE\bin\ollama.cmd"
+$p = [Environment]::GetEnvironmentVariable("PATH","User")
+if (($p -split ';') -notcontains "$env:USERPROFILE\bin") {
+  [Environment]::SetEnvironmentVariable("PATH","$env:USERPROFILE\bin;$p","User")
+}
+```
+
+Verify — this must print `E:\ollama\models` and then the model list:
+
+```cmd
+set OLLAMA_MODELS=
+ollama list
+```
+
+**Gotcha that cost an hour:** `set OLLAMA_MODELS= && ollama serve` does **not**
+clear the variable — cmd assigns a single space, so ollama goes looking for a
+directory named `" "` and fails exactly the same way. The shim guards against
+that explicitly. If you are debugging by hand, use `set "OLLAMA_MODELS="` or open
+a fresh shell instead.
 
 ## ollama
 
 ```bash
 ollama run sierra-student:latest
 ```
+
+**Turn thinking off for anything structured.** Ollama leaves Qwen3's thinking
+mode on by default, so the model emits a `<think>` block before answering — the
+token cost of `--reasoning-budget 0` in llama-server. `think` is not a valid
+Modelfile parameter (`Error: unknown parameter 'think'`), so it has to be passed
+per call:
+
+```bash
+ollama run sierra-student --think=false "…"
+```
+
+```python
+# /api/chat or /api/generate
+{"model": "sierra-student:latest", "think": False, "messages": [...]}
+```
+
+Without it you still get correct JSON — the parsers strip think tags — but you
+pay for the thinking tokens out of `num_predict 330`.
 
 Tags: `sierra-student:v4.1` and `sierra-student:latest` both point at
 `167b3941286c`. Built from `scripts/Modelfile.student`:
