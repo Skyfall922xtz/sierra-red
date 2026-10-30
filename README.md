@@ -597,7 +597,8 @@ reports/           early depth-6 probe runs (superseded by docs/depth6_*.md)
 | Document | What it is |
 |---|---|
 | [docs/final_report.md](docs/final_report.md) | **The report.** All five hypotheses, four Holm tests, M6, M4/M5 appendix, calibration, threats to validity |
-| [docs/ablation_protocol.md](docs/ablation_protocol.md) | **Pre-registered** 5-arm protocol and **eight amendments**. Read §1–8 before trusting any number here |
+| [docs/ablation_protocol.md](docs/ablation_protocol.md) | **Pre-registered** 5-arm protocol and **nine amendments**. Read §1–8 before trusting any number here |
+| [docs/serving.md](docs/serving.md) | Running the student: ollama vs llama-server, the exact flags, and how to turn the CVE graph on |
 | [docs/depth6_shift_probe.md](docs/depth6_shift_probe.md) | Does the training distribution match the lab? Real vs synthetic tool output, same model, three analyses |
 | [docs/scope.md](docs/scope.md) | Problem statement, hypotheses, compute caps, threats to validity, end-state roadmap |
 | [docs/architecture.md](docs/architecture.md) | Component design and data flow |
