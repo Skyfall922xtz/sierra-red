@@ -24,6 +24,12 @@ import unicodedata
 PLAN_TOOLS = {
     "nmap", "gobuster", "ffuf", "nuclei", "curl", "hydra",
     "smbclient", "enum4linux", "msf_console", "searchsploit",
+    # Amendment 10: post-exploitation surface. ssh runs commands on a host the
+    # agent has credentials for (hydra findings were previously a dead end);
+    # wget fetches a URL when curl's flag surface is not what the planner
+    # wants. Added together with the training rows and the prompt line — one
+    # without the others is either dead code or an OOD choice space.
+    "ssh", "wget",
 }
 PLAN_REQUIRED = {"tool", "params", "rationale", "expected_outcome"}
 

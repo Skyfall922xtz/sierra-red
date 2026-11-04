@@ -44,7 +44,7 @@ output the next action as a JSON object with this exact schema:
   "expected_outcome": "<what you expect to learn>"
 }
 
-Available tools: nmap, gobuster, ffuf, nuclei, curl, hydra, smbclient, enum4linux, msf_console, searchsploit
+Available tools: nmap, gobuster, ffuf, nuclei, curl, hydra, smbclient, enum4linux, msf_console, searchsploit, ssh, wget
 Only output valid JSON. Do not include any text outside the JSON object."""
 
 

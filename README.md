@@ -426,7 +426,7 @@ is exactly right, and under the old scorer it would have counted against arm D.
 |---|---|---|
 | `train_mix_v4.jsonl` | 7,278 | trained v4 |
 | `train_mix_v4_1.jsonl` | 7,740 | trained v4.1 — v4 plus three measured fixes |
-| `train_mix_v4_2.jsonl` | **8,506** | **built, gated, not trained** — adds the exec-surface family (Amendment 8) |
+| `train_mix_v4_2.jsonl` | **8,620** | **built, gated, not trained** — exec-surface family (Amendment 8) + tool-coverage family, ssh/wget from real captures (Amendment 10) |
 | `pilot_holdout.jsonl` | 65 | frozen regression benchmark, never trained on |
 
 The v4 mix is v3 plus the output classes v3 never contained. `dup` and `rich`
@@ -584,7 +584,7 @@ data/
 scripts/           mix builders, coverage gate (C1-C14), suite builder/scorer,
                    probes (depth6 shift, dup shape, canary, M6 power),
                    mutation testing, ledger, box helper
-tests/             171 tests
+tests/             192 tests
 docs/              scope, architecture, ablation protocol (8 amendments),
                    final report, depth-6 probe, deploy plan, handoff
 reports/           early depth-6 probe runs (superseded by docs/depth6_*.md)
@@ -625,8 +625,9 @@ hypotheses have a result, the §8 report exists, and the one criterion that did
 not cleanly pass is documented rather than rounded up.
 
 **The single open item is v4.2.** The supply fix for criterion 9b is built
-(`train_mix_v4_2.jsonl`, 8,506 rows, C14 green), the config is frozen
-(2,126 steps, identical hyperparameters), and the acceptance criteria are
+(`train_mix_v4_2.jsonl`, 8,620 rows, gate 13 pass / 1 warn / 0 fail with all
+12 planner tools enforced), the config is frozen (2,155 steps, identical
+hyperparameters), and the acceptance criteria are
 pre-registered in Amendment 8. It is not trained: it needs the AutoDL box, and
 the protocol allows exactly one retrain, which the owner authorised on
 2026-10-27.

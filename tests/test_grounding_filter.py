@@ -9,6 +9,7 @@ filter deliberately does NOT catch.
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -154,6 +155,25 @@ class TestDocumentedResidual(unittest.TestCase):
             summ, "Server: nginx/1.18.0\r\nContent-Security-Policy: default-src 'self'")
         self.assertEqual(events, [])
         self.assertEqual(len(out["new_findings"]), 1)
+
+
+class TestTrainingGoldsConsistent(unittest.TestCase):
+    """The tool-coverage golds (Amendment 10) must survive the filter: a
+    training target the filter would strip would teach the model claims that
+    the runtime then deletes. If this fails after a gold edit, fix the gold,
+    not the filter."""
+
+    def test_every_toolcov_gold_survives(self):
+        capdir = REPO / "data" / "sandbox" / "captures" / "tools"
+        spec = json.loads((capdir / "captures.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(spec["captures"]), 14)
+        for cap in spec["captures"]:
+            out = (capdir / cap["out_file"]).read_text(encoding="utf-8")
+            act = {"tool": cap["tool"],
+                   "params": {"target": cap["target"], "args": cap["args"]}}
+            _, events = filter_summary(cap["gold"], out, act,
+                                       f"recon in progress on {cap['target']}")
+            self.assertEqual(events, [], f"gold stripped in {cap['name']}: {events}")
 
 
 if __name__ == "__main__":

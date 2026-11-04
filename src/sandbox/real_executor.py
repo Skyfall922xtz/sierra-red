@@ -51,6 +51,7 @@ DEFAULT_TIMEOUTS = {
     "nmap": 300, "hydra": 240, "msf_console": 300,
     "gobuster": 180, "ffuf": 180, "nuclei": 240,
     "curl": 90, "smbclient": 90, "enum4linux": 120, "searchsploit": 60,
+    "ssh": 60, "wget": 60,
 }
 OUTPUT_CAP = 8000          # chars handed to the summarizer/planner
 OUTPUT_HEAD = 6000         # of which this much is the head; tail gets the rest
@@ -62,7 +63,7 @@ SHELL_METACHARS = ("|", ";", "&&", "||", "`", "$(", ">", "<", "\n", "\r")
 
 # tools whose argv is exactly [tool] + shlex(args); no per-tool rewriting
 PASSTHROUGH = {"curl", "smbclient", "enum4linux", "hydra", "gobuster",
-               "ffuf", "nuclei", "searchsploit"}
+               "ffuf", "nuclei", "searchsploit", "wget"}
 
 
 class ExecutorError(RuntimeError):
@@ -258,6 +259,10 @@ class RealExecutor:
         return True, ""
 
     def _log(self, argv: list[str], tool: str, rc: int | None, note: str = ""):
+        # sshpass keeps the password out of argv text the model wrote, but our
+        # own builder inserts it into argv — redact before the audit line.
+        if len(argv) >= 3 and argv[0] == "sshpass":
+            argv = argv[:2] + ["***"] + argv[3:]
         rec = {"ts": round(time.time(), 3), "machine": self.mid,
                "target": self.target_ip, "tool": tool, "argv": argv,
                "rc": rc, "note": note}
@@ -289,9 +294,34 @@ class RealExecutor:
             if not any(a.startswith("-oX") for a in parts):
                 parts += ["-oX", "-"]
             return ["nmap"] + parts, ""
+        if tool == "ssh":
+            return self._ssh_argv(parts, params)
         if tool in PASSTHROUGH:
             return [tool] + parts, ""
         raise ExecutorError(f"tool {tool!r} has no real argv builder")
+
+    def _ssh_argv(self, parts: list[str], params: dict) -> tuple[list[str], str]:
+        """Amendment 10: `ssh user@host <command>` — post-exploitation shell.
+
+        args carries `user@host <command...>`; the password, when the model
+        has one (e.g. a hydra finding), rides in params.password rather than
+        argv text, so it is never echoed into the audit log's argv field and
+        the S3 metachar scan still sees it (params are scanned verbatim).
+        Password auth needs sshpass; the agent image installs it. Without a
+        password the call degrades to plain ssh in BatchMode — key/agent auth
+        or a clean publickey-only refusal. BatchMode is load-bearing there:
+        without it ssh sits at an interactive password prompt when the server
+        offers password auth, the executor burns the whole timeout, and the
+        summarizer reads the hang as a tarpit.
+        """
+        if not parts or "@" not in parts[0]:
+            raise ExecutorError("ssh: args must start with user@host")
+        base = ["ssh", "-o", "StrictHostKeyChecking=no",
+                "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15"]
+        pw = str(params.get("password") or "")
+        if pw:
+            return ["sshpass", "-p", pw] + base + parts, ""
+        return base + ["-o", "BatchMode=yes"] + parts, "no password (batch mode)"
 
     def _msf_argv(self, args: str) -> tuple[list[str], str]:
         """Turn 'use x; set RHOSTS y; run' into an .rc resource script."""

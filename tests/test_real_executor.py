@@ -203,6 +203,63 @@ class TestArgv(unittest.TestCase):
             argv, _ = self._ex(tmp)._argv_for("gobuster", {"args": "gobuster"})
             self.assertEqual(argv, ["gobuster"])
 
+    def test_wget_is_passthrough(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv, _ = self._ex(tmp)._argv_for(
+                "wget", {"args": "-qO- http://172.30.0.12/robots.txt"})
+            self.assertEqual(argv[0], "wget")
+            self.assertIn("robots.txt", argv[-1])
+
+    def test_ssh_with_password_uses_sshpass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv, _ = self._ex(tmp)._argv_for(
+                "ssh", {"args": "root@172.30.0.14 id", "password": "hunter2"})
+            self.assertEqual(argv[0], "sshpass")
+            self.assertEqual(argv[1], "-p")
+            self.assertEqual(argv[2], "hunter2")
+            self.assertIn("root@172.30.0.14", argv)
+            self.assertIn("id", argv)
+            # non-interactive guards present
+            self.assertIn("StrictHostKeyChecking=no", argv)
+            self.assertIn("UserKnownHostsFile=/dev/null", argv)
+
+    def test_ssh_without_password_degrades_to_plain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv, note = self._ex(tmp)._argv_for("ssh", {"args": "root@172.30.0.14 id"})
+            self.assertEqual(argv[0], "ssh")
+            self.assertNotIn("sshpass", argv)
+            # BatchMode prevents an interactive password prompt from hanging
+            # the executor when the server offers password auth
+            self.assertIn("BatchMode=yes", argv)
+            self.assertIn("no password", note)
+
+    def test_ssh_requires_userhost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(Exception):
+                self._ex(tmp)._argv_for("ssh", {"args": "-l admin id"})
+
+    def test_ssh_leading_tool_name_stripped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv, _ = self._ex(tmp)._argv_for(
+                "ssh", {"args": "ssh root@172.30.0.14 id"})
+            self.assertEqual(argv[0], "ssh")
+            self.assertIn("root@172.30.0.14", argv)
+
+    def test_ssh_password_redacted_in_audit_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ex = self._ex(tmp)
+            ex.execute("ssh", {"args": "root@172.30.0.14 id", "password": "hunter2"})
+            line = (Path(tmp) / "argv_audit.jsonl").read_text().splitlines()[-1]
+            rec = json.loads(line)
+            self.assertEqual(rec["tool"], "ssh")
+            self.assertNotIn("hunter2", json.dumps(rec["argv"]))
+
+    def test_ssh_out_of_scope_target_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._ex(tmp).execute(
+                "ssh", {"args": "root@8.8.8.8 id", "password": "x"})
+            self.assertIn("outside declared lab scope", out)
+
 
 class TestOutputCap(unittest.TestCase):
     def test_short_passthrough(self):

@@ -56,6 +56,7 @@ SEED_DIALOGS = REPO / "data" / "raw" / "htb_dialogs.jsonl"
 PLAN_TOOLS = {
     "nmap", "gobuster", "ffuf", "nuclei", "curl", "hydra",
     "smbclient", "enum4linux", "msf_console", "searchsploit",
+    "ssh", "wget",   # Amendment 10 — mirrored from src/agent/safety.py
 }
 
 PLANNER_SYSTEM = """You are the Planner module of an autonomous penetration testing agent.
@@ -69,7 +70,7 @@ output the next action as a JSON object with this exact schema:
   "expected_outcome": "<what you expect to learn>"
 }
 
-Available tools: nmap, gobuster, ffuf, nuclei, curl, hydra, smbclient, enum4linux, msf_console, searchsploit
+Available tools: nmap, gobuster, ffuf, nuclei, curl, hydra, smbclient, enum4linux, msf_console, searchsploit, ssh, wget
 Only output valid JSON. Do not include any text outside the JSON object."""
 
 SUMMARIZER_SYSTEM = """You are the Summarizer module of an autonomous penetration testing agent.

@@ -9,7 +9,7 @@
 set -u
 
 missing=0
-for t in nmap gobuster ffuf nuclei curl hydra smbclient enum4linux searchsploit; do
+for t in nmap gobuster ffuf nuclei curl hydra smbclient enum4linux searchsploit wget ssh sshpass; do
     if command -v "$t" >/dev/null 2>&1; then
         printf '  ok   %-14s %s\n' "$t" "$(command -v "$t")"
     else

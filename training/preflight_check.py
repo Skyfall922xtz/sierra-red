@@ -15,6 +15,7 @@ Run:  python training/preflight_check.py   (exit 0 = green)
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -163,8 +164,12 @@ except SyntaxError as e:
     check("train.py parses as Python", False, str(e))
 
 export_sh = REPO / "training/export_gguf.sh"
+# On Windows, `bash` on PATH can resolve to the WSL launcher (System32), which
+# is not the interpreter these scripts run under. SIERRA_BASH overrides it;
+# the training box sets nothing and uses plain bash.
+bash_bin = os.environ.get("SIERRA_BASH", "bash")
 if export_sh.exists():
-    r = subprocess.run(["bash", "-n", "training/export_gguf.sh"],
+    r = subprocess.run([bash_bin, "-n", "training/export_gguf.sh"],
                        capture_output=True, text=True, cwd=str(REPO))
     check("export_gguf.sh bash syntax", r.returncode == 0, r.stderr.strip()[:120])
     txt = export_sh.read_text(encoding="utf-8")
@@ -174,7 +179,7 @@ if export_sh.exists():
 
 run_sh = REPO / "scripts/run_student.sh"
 if run_sh.exists():
-    r = subprocess.run(["bash", "-n", "scripts/run_student.sh"],
+    r = subprocess.run([bash_bin, "-n", "scripts/run_student.sh"],
                        capture_output=True, text=True, cwd=str(REPO))
     check("run_student.sh bash syntax", r.returncode == 0, r.stderr.strip()[:120])
 

@@ -518,8 +518,8 @@ and binds v4.2 like any other run.
 
 **v4.2 is v4.1 with supply changed, nothing else.** Same base
 (`mlabonne/Qwen3-8B-abliterated`), same LoRA (r=16, alpha=16, dropout 0.05,
-7 targets), same lr 2e-4, cosine, seed 42, bf16, max_seq 2048. Steps 2,126 =
-2.0 epochs over the 8,506-row mix. Export Q4_K_M. The served model id is read
+7 targets), same lr 2e-4, cosine, seed 42, bf16, max_seq 2048. Steps 2,155 =
+2.0 epochs over the 8,620-row mix (Amendment 10 raised it from 8,506). Export Q4_K_M. The served model id is read
 back from `/v1/models` and recorded in the manifest, as for every prior run.
 
 **Acceptance criteria (frozen here, before training).**

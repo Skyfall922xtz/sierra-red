@@ -14,7 +14,7 @@ number is measured and every blocker is named.
   close. Report: `docs/final_report.md`.
 - **v4.2 is authorised but not trained.** Amendment 8 grants exactly one
   retrain against the measured criterion-9b gap. Mix (`train_mix_v4_2.jsonl`,
-  8,506 rows), config (2,126 steps, identical hyperparameters) and criteria are
+  8,620 rows), config (2,155 steps, identical hyperparameters) and criteria are
   frozen and committed.
 
 ## What is done
@@ -53,7 +53,7 @@ green), config and criteria are all in place.
 ## Order once the box is back
 
 1. `python training/preflight_check.py` on the box — 49/49 expected.
-2. 8-step smoke, then the full 2,126-step run.
+2. 8-step smoke, then the full 2,155-step run.
 3. `bash training/export_gguf.sh` → merge, f16 GGUF, Q4_K_M.
 4. Acceptance chain on v4.2: holdout 65, three suites, canary P2, then the real
    13-machine grid at k=3 for criteria 7 and 9b.

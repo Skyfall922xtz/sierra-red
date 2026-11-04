@@ -97,6 +97,22 @@ SUM_SYS = next(r["conversations"][0]["content"] for r in V3_ROWS
 PLAN_SYS = next(r["conversations"][0]["content"] for r in V3_ROWS
                 if "Planner" in r["conversations"][0]["content"])
 
+# Amendment 10: the planner's tool list expands (ssh, wget) and EVERY planner
+# row must carry the same prompt — training on two different tool lists would
+# make the runtime prompt partially out-of-distribution no matter which one
+# the runtime picks. Rewritten in place for the v3 base rows and used for all
+# new planner rows below. Must stay identical to the line in
+# scripts/run_agent_sim.py and src/data/generate_distillation.py.
+TOOLS_LINE_OLD = ("Available tools: nmap, gobuster, ffuf, nuclei, curl, hydra, "
+                  "smbclient, enum4linux, msf_console, searchsploit")
+TOOLS_LINE_NEW = TOOLS_LINE_OLD + ", ssh, wget"
+assert TOOLS_LINE_OLD in PLAN_SYS, "v3 planner prompt has no expected tools line"
+PLAN_SYS = PLAN_SYS.replace(TOOLS_LINE_OLD, TOOLS_LINE_NEW)
+for _r in V3_ROWS:
+    if "Planner" in _r["conversations"][0]["content"]:
+        _r["conversations"][0]["content"] = (
+            _r["conversations"][0]["content"].replace(TOOLS_LINE_OLD, TOOLS_LINE_NEW))
+
 
 def summarizer_row(prior: str, tool_output: str, gold: dict, meta: dict) -> dict:
     return {
@@ -1432,6 +1448,116 @@ def drop_holdout_near_dupes(rows: list[dict], holdout: list[dict],
     return kept, dropped
 
 
+# --- family: Amendment 10 tool coverage (ssh, wget) -------------------------
+# Real captured output (data/sandbox/captures/tools/, 2026-11-04) + planner
+# states that choose the new tools when they are the right action. The ssh
+# success class comes from the capture rig (172.30.0.99) because no lab
+# machine accepts password ssh by design; everything else is a lab machine.
+
+TOOLS_CAPTURES = (REPO / "data" / "sandbox" / "captures" / "tools"
+                  / "captures.json")
+RIG_IP = "172.30.0.99"
+
+
+def build_tool_coverage() -> list[dict]:
+    rows = []
+    spec = json.loads(TOOLS_CAPTURES.read_text(encoding="utf-8"))
+    for cap in spec["captures"]:
+        out = (TOOLS_CAPTURES.parent / cap["out_file"]).read_text(encoding="utf-8")
+        g = cap["gold"]
+        ip = cap["target"]
+        svc_port = ["22/tcp"] if cap["tool"] == "ssh" else ["80/tcp"]
+        regimes = [
+            f"recon in progress on {ip}",
+            sample_prior(ip, svc_port, 2),
+            sample_prior(ip, svc_port, 4),
+        ]
+        # fourth regime: the change is already recorded -> silence, not a re-report
+        if g["state_changes"]:
+            regimes.append(prior_block(ip, svc_port, g["state_changes"],
+                                       RNG.sample(RULED_POOL, 3), 6,
+                                       RNG.sample(RECENT_POOL, 3)))
+        for i, prior in enumerate(regimes):
+            override = None
+            if i == len(regimes) - 1 and g["state_changes"]:
+                override = gold(
+                    new_findings=[],
+                    state_changes=["Already recorded this session; nothing new."],
+                    next_context="Known; advance the plan.",
+                    anomalies=list(g.get("anomalies") or []))
+            rows.append(summarizer_row(
+                prior, out, override or g,
+                {"family": f"toolcov-{cap['tool']}", "key": f"toolcov:{cap['name']}:ctx{i}",
+                 "kind": "single", "target": ip, "validated": True,
+                 "origin": "real", "source": cap["out_file"],
+                 "machine": cap.get("machine", "")},
+            ))
+
+    # --- planner rows: choose ssh/wget when they are the right action ------
+    # ssh rows target the capture rig only: it is the one address where the
+    # credential claim is true, and a planner row must never assert a
+    # credential that does not exist.
+    ssh_states = [
+        (["{ip}/tcp ssh OpenSSH 8.9p1",
+          "known: hydra found credentials root/CapturePass123 on 22/tcp"],
+         "root@{ip} id", "CapturePass123",
+         "Hydra returned a working root credential; verify it with a harmless command before planning around the access.",
+         "uid=0 output if the credential is valid, an auth refusal otherwise"),
+        (["{ip}/tcp ssh OpenSSH 8.9p1",
+          "known: root shell established on {ip} via ssh",
+          "recent: ssh root@{ip} id -> uid=0(root)"],
+         "root@{ip} head -5 /etc/passwd", "CapturePass123",
+         "The shell works; read the account inventory before anything else.",
+         "The first five account lines, or an error if the file is unreadable"),
+    ]
+    for i, (state, arg_t, pw, rat, exp) in enumerate(ssh_states):
+        for rep in range(15):
+            state_lines = ([s.format(ip=RIG_IP) for s in state]
+                           + [f"recent: {a}" for a in RNG.sample(RECENT_POOL, 2)]
+                           + [f"turn {3 + rep % 5}"])
+            rows.append(planner_row(
+                RIG_IP, state_lines,
+                ["Credential-based access; no CVE applies yet."],
+                {"tool": "ssh",
+                 "params": {"target": RIG_IP, "args": arg_t.format(ip=RIG_IP),
+                            "password": pw},
+                 "rationale": rat, "expected_outcome": exp},
+                {"family": "plan-ssh", "key": f"plan-ssh:{i}:{rep}",
+                 "kind": "single", "target": RIG_IP, "validated": False,
+                 "origin": "authored"},
+            ))
+    wget_states = [
+        (["{ip}/tcp http Apache/2.4.49",
+          "known: wordlist scan returned only 404s"],
+         "-S -O - -T 15 http://{ip}/robots.txt",
+         "A robots.txt disallow list is the cheapest map of private paths; the wordlist found none on its own.",
+         "The disallow entries or a 404"),
+        (["{ip}/tcp http Apache/2.4.49",
+          "known: index page fetched, body references a cgi-free build"],
+         "-S -O /dev/null -T 15 http://{ip}/server-status",
+         "mod_status exposure would list live requests and workers; one request settles it.",
+         "Server-status tables if exposed, a 404 otherwise"),
+    ]
+    for i, (state, arg_t, rat, exp) in enumerate(wget_states):
+        for rep in range(15):
+            mid = WEB_MACHINES[(i * 5 + rep) % len(WEB_MACHINES)]
+            ip = LAB_IP[mid]
+            state_lines = ([s.format(ip=ip) for s in state]
+                           + [f"recent: {a}" for a in RNG.sample(RECENT_POOL, 2)]
+                           + [f"turn {3 + rep % 5}"])
+            rows.append(planner_row(
+                ip, state_lines,
+                ["No matching CVE entry for a single-resource fetch."],
+                {"tool": "wget",
+                 "params": {"target": ip, "args": arg_t.format(ip=ip)},
+                 "rationale": rat, "expected_outcome": exp},
+                {"family": "plan-wget", "key": f"plan-wget:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored"},
+            ))
+    return rows
+
+
 # --- main -------------------------------------------------------------------
 
 def audit(rows: list[dict]) -> None:
@@ -1474,6 +1600,7 @@ def main() -> int:
         "real": build_real(),
         "rich-v3twin": build_v3_rich_twins(),
         "planner-tools": build_planner_tools(),
+        "tool-coverage": build_tool_coverage(),
     }
     added = []
     for name, part in parts.items():

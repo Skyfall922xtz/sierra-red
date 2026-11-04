@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parents[2]
 PLAN_TOOLS = {
     "nmap", "gobuster", "ffuf", "nuclei", "curl", "hydra",
     "smbclient", "enum4linux", "msf_console", "searchsploit",
+    "ssh", "wget",   # Amendment 10 — mirrored from src/agent/safety.py
 }
 PLAN_REQUIRED = {"tool", "params", "rationale", "expected_outcome"}
 SUMMARY_REQUIRED = {"new_findings", "state_changes", "next_context", "anomalies"}
