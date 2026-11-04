@@ -52,6 +52,7 @@ DEFAULT_TIMEOUTS = {
     "gobuster": 180, "ffuf": 180, "nuclei": 240,
     "curl": 90, "smbclient": 90, "enum4linux": 120, "searchsploit": 60,
     "ssh": 60, "wget": 60,
+    "nikto": 240, "whatweb": 90, "dig": 30, "nbtscan": 90,
 }
 OUTPUT_CAP = 8000          # chars handed to the summarizer/planner
 OUTPUT_HEAD = 6000         # of which this much is the head; tail gets the rest
@@ -63,7 +64,8 @@ SHELL_METACHARS = ("|", ";", "&&", "||", "`", "$(", ">", "<", "\n", "\r")
 
 # tools whose argv is exactly [tool] + shlex(args); no per-tool rewriting
 PASSTHROUGH = {"curl", "smbclient", "enum4linux", "hydra", "gobuster",
-               "ffuf", "nuclei", "searchsploit", "wget"}
+               "ffuf", "nuclei", "searchsploit", "wget",
+               "whatweb", "dig", "nbtscan"}
 
 
 class ExecutorError(RuntimeError):
@@ -296,6 +298,10 @@ class RealExecutor:
             return ["nmap"] + parts, ""
         if tool == "ssh":
             return self._ssh_argv(parts, params)
+        if tool == "nikto":
+            # -ask no / -nointeractive: nikto's "submit updates?" prompt would
+            # hang the executor the same way an ssh password prompt would.
+            return ["nikto", "-ask", "no", "-nointeractive"] + parts, ""
         if tool in PASSTHROUGH:
             return [tool] + parts, ""
         raise ExecutorError(f"tool {tool!r} has no real argv builder")

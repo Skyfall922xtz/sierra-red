@@ -68,7 +68,8 @@ TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_.\-/]{2,}")
 
 PLANNER_TOOLS = ["nmap", "gobuster", "ffuf", "nuclei", "curl", "hydra",
                  "smbclient", "enum4linux", "msf_console", "searchsploit",
-                 "ssh", "wget"]   # Amendment 10: matches safety.PLAN_TOOLS
+                 "ssh", "wget", "nikto", "whatweb", "dig", "nbtscan"]
+# Amendment 10 + execution note: matches safety.PLAN_TOOLS
 
 # Markers for output classes the real executor can produce. Each maps to a
 # regex over the user prompt. Sourced from real_executor.py's failure paths and

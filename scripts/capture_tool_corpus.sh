@@ -33,6 +33,12 @@ cap() {  # cap <name> <rc> ; reads stdout/stderr from files written by caller
     printf '  %-22s rc=%s  %s bytes\n' "$name" "$rc" "$(wc -c < "$OUT/$name.txt")"
 }
 
+run_cap() {  # run_cap <name> <timeout> <cmd...> — wrapper matching cap()
+    name=$1; tmo=$2; shift 2
+    timeout "$tmo" "$@" 1>"$RAW/$name.out" 2>"$RAW/$name.err"
+    cap "$name" $?
+}
+
 echo "== wget captures =="
 w() {  # w <name> <args...>
     name=$1; shift
@@ -63,5 +69,15 @@ s ssh-ok-lsroot  sshpass -p CapturePass123 $SSH_BASE root@172.30.0.99 "ls -la /r
 s ssh-ok-passwd  sshpass -p CapturePass123 $SSH_BASE root@172.30.0.99 "head -5 /etc/passwd"
 s ssh-ok-noroute sshpass -p CapturePass123 $SSH_BASE root@172.30.0.99 "ip route"
 s ssh-bad-pass   sshpass -p WrongPass999 $SSH_BASE -o BatchMode=yes -o ConnectTimeout=10 root@172.30.0.99 id
+
+echo "== Amendment 10 execution note: nikto / whatweb / dig / nbtscan =="
+run_cap nikto-m05       220 nikto -ask no -nointeractive -timeout 10 -h http://172.30.0.12
+run_cap whatweb-m05      60 whatweb -a 1 http://172.30.0.12
+run_cap whatweb-m09      60 whatweb -a 1 http://172.30.0.16
+run_cap whatweb-m11      60 whatweb -a 1 http://172.30.0.18
+run_cap dig-internal     20 dig @172.30.0.53 api.internal.test +short
+run_cap dig-nx           20 dig @172.30.0.53 no-such-host.internal.test +short
+run_cap dig-version      20 dig @172.30.0.53 -c CH -t TXT version.bind +short
+run_cap nbtscan-m01      60 nbtscan 192.168.234.100
 
 echo done

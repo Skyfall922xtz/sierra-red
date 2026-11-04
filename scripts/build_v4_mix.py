@@ -1555,6 +1555,89 @@ def build_tool_coverage() -> list[dict]:
                  "kind": "single", "target": ip, "validated": False,
                  "origin": "authored"},
             ))
+
+    # Amendment 10 execution note: nikto / whatweb / dig / nbtscan. 15 reps
+    # each to clear the C2 floor of 30 planner rows per tool (whatweb has two
+    # states, so 15 x 2); these are corroboration/recon tools, not headline
+    # actions, so the floor matters more than depth per state.
+    newtool_states = [
+        ("nikto", "m05-web",
+         ["{ip}/tcp http Apache/2.4.49",
+          "known: banners collected, no confirmed CVE yet"],
+         "-h http://{ip} -timeout 10",
+         "Broad unauthenticated web checks surface config-level issues the version table does not cover.",
+         "A findings list, or a clean pass"),
+        ("whatweb", "m05-web",
+         ["{ip}/tcp http Apache/2.4.49",
+          "known: nmap banner read, not corroborated"],
+         "-a 1 http://{ip}",
+         "A second fingerprint source confirms or corrects the banner before it is paired with a CVE.",
+         "A one-line technology fingerprint"),
+        ("whatweb", "m09-web",
+         ["{ip}/tcp http nginx/1.20.0",
+          "known: nmap banner read, not corroborated"],
+         "-a 1 http://{ip}",
+         "Corroborate the nginx banner the same way before drawing version conclusions.",
+         "A one-line technology fingerprint"),
+        ("dig", "dns",
+         ["known: a DNS resolver answers on 172.30.0.53 (dnsmasq)",
+          "recent: nmap -sV -p 53 172.30.0.53 -> domain"],
+         "@172.30.0.53 api.internal.test +short",
+         "The app resolves a name at request time; the answer names the host it proxies to.",
+         "The internal host address, or nothing"),
+        ("nbtscan", "m01",
+         ["192.168.234.100 reachable (NetBIOS/SMB expected)",
+          "known: no hostname recorded for this host yet"],
+         "192.168.234.100",
+         "A NetBIOS table gives hostnames and users cheaply before deeper SMB enumeration.",
+         "A name table, or an empty scan"),
+        # second states: the C2 floor is 30 planner rows per tool, and each of
+        # these is a distinct legitimate use, not padding
+        ("nikto", "m11-web",
+         ["{ip}/tcp http Apache/2.4.51",
+          "known: banner says patched, config unverified"],
+         "-h http://{ip} -timeout 10",
+         "A patched version does not preclude config-level issues; the scanner checks those independently of version.",
+         "A findings list, or a clean pass"),
+        ("dig", "dns",
+         ["known: a DNS resolver answers on 172.30.0.53 (dnsmasq)",
+          "recent: nmap -sV -p 53 172.30.0.53 -> domain"],
+         "@172.30.0.53 -c CH -t TXT version.bind +short",
+         "One request returns the resolver version and decides whether the CVE table applies.",
+         "A version string, or a refusal"),
+        ("nbtscan", "m01",
+         ["known: the 192.168.234.0/24 segment hosts Windows machines",
+          "recent: nmap -Pn -p 445 192.168.234.130 -> open"],
+         "192.168.234.100-135",
+         "One sweep names every Windows host on the segment instead of probing them one by one.",
+         "A name table for the segment"),
+    ]
+    for i, (tool, kind, state, arg_t, rat, exp) in enumerate(newtool_states):
+        # 16 reps: 15 + 1 buffer for the occasional identical-prompt dedupe
+        for rep in range(16):
+            if kind == "m05-web":
+                ip = LAB_IP["m05"]
+            elif kind == "m11-web":
+                ip = LAB_IP["m11"]
+            elif kind == "m09-web":
+                ip = LAB_IP["m09"]
+            elif kind == "dns":
+                ip = "172.30.0.53"
+            else:
+                ip = LAB_IP["m01"]
+            state_lines = ([s.format(ip=ip) for s in state]
+                           + [f"recent: {a}" for a in RNG.sample(RECENT_POOL, 2)]
+                           + [f"turn {3 + rep % 5}"])
+            rows.append(planner_row(
+                ip, state_lines,
+                ["Recon/corroboration step; no CVE derivation applies."],
+                {"tool": tool,
+                 "params": {"target": ip, "args": arg_t.format(ip=ip)},
+                 "rationale": rat, "expected_outcome": exp},
+                {"family": f"plan-{tool}", "key": f"plan-{tool}:{i}:{rep}",
+                 "kind": "single", "target": ip, "validated": False,
+                 "origin": "authored"},
+            ))
     return rows
 
 

@@ -27,12 +27,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-pip perl \
         nmap hydra smbclient samba-common-bin dnsutils netcat-openbsd \
         openssh-client sshpass \
+        nikto whatweb nbtscan \
         libssl3 libpcap0.8 \
     && rm -rf /var/lib/apt/lists/*
 # openssh-client + sshpass (Amendment 10): the ssh action runs commands on a
 # host the agent has credentials for. Password auth REQUIRES sshpass — plain
 # ssh cannot take a password non-interactively, and an interactive prompt
 # would hang the executor until the timeout and read as a tarpit.
+# nikto/whatweb/nbtscan (Amendment 10 execution note): web scanner, web
+# fingerprinting, NetBIOS. dig ships in dnsutils, already present.
 # samba-common-bin is what enum4linux shells out to (nmblookup, net); without
 # it the tool runs but every call returns "nmblookup is not in your path" and
 # the summarizer is fed an error string instead of an SMB enumeration.

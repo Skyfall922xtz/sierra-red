@@ -30,6 +30,11 @@ PLAN_TOOLS = {
     # wants. Added together with the training rows and the prompt line — one
     # without the others is either dead code or an OOD choice space.
     "ssh", "wget",
+    # Amendment 10 execution note (2026-11-04): four more, same rule.
+    # nikto = web vuln scanner; whatweb = fingerprinting; dig = DNS recon
+    # (m09 runs a real dnsmasq); nbtscan = NetBIOS (m01/m02 are real SMB
+    # targets). All installed in the agent image with build-time verification.
+    "nikto", "whatweb", "dig", "nbtscan",
 }
 PLAN_REQUIRED = {"tool", "params", "rationale", "expected_outcome"}
 
