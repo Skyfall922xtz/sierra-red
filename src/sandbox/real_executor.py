@@ -276,6 +276,15 @@ class RealExecutor:
         except ValueError as e:
             raise ExecutorError(f"unparseable args ({e})")
 
+        # Models repeatedly emit the tool name inside args ("gobuster dir -u
+        # ..."), producing argv [gobuster, gobuster, dir, ...] and cobra's
+        # `unknown command "gobuster" for "gobuster"`. Seen live in the
+        # round7c crossover (run 7c-3, turn 2): the advertised tool never
+        # executed and /.env // /admin were never fetched. Strip a leading
+        # self-reference for every builder below.
+        while parts and parts[0].rstrip("/").lower() == tool:
+            parts = parts[1:]
+
         if tool == "nmap":
             if not any(a.startswith("-oX") for a in parts):
                 parts += ["-oX", "-"]

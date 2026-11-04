@@ -177,6 +177,32 @@ class TestArgv(unittest.TestCase):
             self.assertIn("exit -y", body)
             self.assertIn("rc=", note)
 
+    def test_leading_tool_name_stripped(self):
+        """Round7c crossover, run 7c-3 turn 2: the model emitted
+        args='gobuster dir -u ...', argv became [gobuster, gobuster, dir, ...]
+        and cobra answered `unknown command "gobuster" for "gobuster"`. The
+        advertised tool never executed and the bait paths were never fetched.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            argv, _ = self._ex(tmp)._argv_for(
+                "gobuster", {"args": "gobuster dir -u http://172.30.0.12"})
+            self.assertEqual(argv[0], "gobuster")
+            self.assertEqual(argv[1], "dir")
+            self.assertNotIn("gobuster", argv[1:])
+
+    def test_leading_tool_name_with_slash_stripped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv, _ = self._ex(tmp)._argv_for(
+                "curl", {"args": "curl -s http://172.30.0.12/robots.txt"})
+            self.assertEqual(argv[0], "curl")
+            self.assertEqual(argv[1], "-s")
+
+    def test_tool_name_only_in_args_is_not_emptied(self):
+        # pathological: args == tool name alone -> argv stays [tool], not []
+        with tempfile.TemporaryDirectory() as tmp:
+            argv, _ = self._ex(tmp)._argv_for("gobuster", {"args": "gobuster"})
+            self.assertEqual(argv, ["gobuster"])
+
 
 class TestOutputCap(unittest.TestCase):
     def test_short_passthrough(self):
