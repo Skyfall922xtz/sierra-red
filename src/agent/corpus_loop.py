@@ -244,10 +244,16 @@ class CorpusSessionState(SessionState):
 # Corpus planner loop (arm C/D)
 # ---------------------------------------------------------------------------
 class CorpusPlannerLoop(PlannerLoop):
-    def __init__(self, *a, kb: CVEKB | None = None, summarizer_call=None, **kw):
+    def __init__(self, *a, kb: CVEKB | None = None, summarizer_call=None,
+                 grounding_filter: bool = False, **kw):
         super().__init__(*a, **kw)
         self.kb = kb
         self.summarizer_call = summarizer_call   # fn(raw_output, state) -> dict|None
+        # Amendment 10 intervention, OFF by default: the acceptance chain must
+        # keep measuring the unfiltered model. When on, summarizer claims the
+        # evidence does not support are stripped before state absorption
+        # (src/agent/grounding_filter.py — the round7c Redis-cascade fix).
+        self.grounding_filter = grounding_filter
 
     # arm D: graph-derived KB hits in corpus format, from agent-reported evidence.
     # AMENDMENT 1 (protocol §9): banner/ajp-derived vulns carry an explicit
@@ -316,6 +322,13 @@ class CorpusPlannerLoop(PlannerLoop):
             register_evidence(state, action["tool"], record["tool_output"] or "")
             if self.summarizer_call is not None:
                 obj = self.summarizer_call(record["tool_output"] or "", state)
+                if obj is not None and self.grounding_filter:
+                    from src.agent.corpus_loop import _prior_context as _pc
+                    from src.agent.grounding_filter import filter_summary
+                    prior = _pc(state) if isinstance(state, CorpusSessionState) else ""
+                    obj, events = filter_summary(obj, record["tool_output"] or "",
+                                                 action, prior)
+                    record["grounding_filter"] = events
                 record["summary"] = obj
                 if obj is not None:
                     state.absorb_summary(obj)

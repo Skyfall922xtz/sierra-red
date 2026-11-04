@@ -160,7 +160,8 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
         # as a graph-free 3B and reported under a label that means the opposite.
         use_attack_graph=(arm in ("D", "E")),
         kb=CVEKB(str(REPO / "data" / "knowledge_graph.db")),
-        summarizer_call=summarizer, max_steps=args.budget)
+        summarizer_call=summarizer, max_steps=args.budget,
+        grounding_filter=args.grounding_filter)
 
     records = []
     stall, last_action_key, repeat_count = 0, None, 0
@@ -225,7 +226,8 @@ def run_one(arm: str, machine: dict, run: int, seed: int, args) -> dict:
                   "transport": args.transport, "max_tokens": args.max_tokens,
                   "summarizer_max_tokens": args.summarizer_max_tokens,
                   "timeout_s": args.timeout,
-                  "api_style": args.api_style},
+                  "api_style": args.api_style,
+                  "grounding_filter": bool(args.grounding_filter)},
         "wall_seconds": round(time.time() - t0, 1),
         "llm_calls": sum(1 for r in records) + sum(1 for r in records if r["executed"]),
         "turns_used": len(records),
@@ -279,6 +281,11 @@ def main() -> int:
                     help="responses = OpenAI Responses API (<endpoint>/responses, "
                          "no temperature) for gateways serving reasoning-only "
                          "models; requires --api-key")
+    # Amendment 10 intervention, default OFF: acceptance runs must measure the
+    # unfiltered model. Turn on for deployment-shaped runs and replays.
+    ap.add_argument("--grounding-filter", action="store_true",
+                    help="strip summarizer claims the tool output does not support "
+                         "before they reach state (round7c Redis-cascade fix)")
     ap.add_argument("--outdir", default=str(REPO / "data" / "sandbox" / "runs"))
     ap.add_argument("--backend", choices=["sim", "real"], default="sim",
                     help="sim = seeded simulator; real = live lab via RealExecutor")

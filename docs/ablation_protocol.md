@@ -629,3 +629,58 @@ holdout; every arm score. The script-error surface stays an ungated residual
 (85 turns at k=3: 67 reported, 37 anomaly-flagged, 3 named — it is *not* the
 silent class; the timeout surface is).
 
+
+---
+
+## Amendment 10 (2026-11-04) — crossover response: v4.2 becomes one combined training
+
+**Trigger.** The round7c crossover (this agent vs the GNSR honeypot, three
+runs) put three defects on our side of the fence, measured on real
+transcripts (`viking://resources/gnsr-honeypot/round7c_crossover/`):
+
+1. **Executor.** `gobuster` never executed — the model prepends the tool name
+   to args, argv became `[gobuster, gobuster, dir, ...]`, cobra refused it,
+   and the agent fell back to re-running nmap until the loop guard ended the
+   run. **Fixed in harness** (`e117fda`, leading duplicate stripped, 3 tests).
+2. **Summarizer.** A fabricated finding in all three runs (grounding 3/5);
+   7c-2's invented Redis was marked *confirmed* and the planner obeyed the
+   fabricated `next_context` for two turns. **Response: the runtime grounding
+   filter** (`src/agent/grounding_filter.py`, replay script
+   `scripts/replay_grounding_filter.py`). Strips claims unsupported by the
+   evidence (artifacts / explicit ports / distinctive service names), replaces
+   `next_context` when it does, logs every strip into the turn record.
+   **Replayed on the real transcripts: strips exactly the 7c-2 and 7c-3
+   fabrications, zero false strips across all 22 turns.** The 7c-1
+   stack-trace claim survives by design (claim-level NLI is out of scope and
+   pinned as a test). **OFF by default** — the acceptance chain keeps
+   measuring the unfiltered model; `--grounding-filter` turns it on.
+3. **Action space.** The planner prompt advertises 10 tools, identical to the
+   training corpus; 0 of 7,740 v4.1 rows mention an ssh action; the container
+   lacks `ssh`/`sshpass` entirely. The crossover showed the gap directly: the
+   agent needed SSH auth-method checks (fell back to nmap scripts) and never
+   had a way to use found credentials.
+
+**Owner decision (2026-11-04, verbatim substance): "all those fixes should go
+in one training."** v4.2 therefore stops being the pure criterion-9b fix and
+becomes a single combined retrain. Before the GPU session:
+
+- The v4.2 mix gains **tool-coverage rows** (planner actions + summarizer
+  summaries) for at minimum `ssh` (via `sshpass`) and `wget`, built from REAL
+  lab captures in the depth-6 style, not templates.
+- `PLAN_TOOLS`, the executor, and the planner prompt gain the same tools
+  **together** — executor support without a prompt change is dead code, and a
+  prompt change without training rows is an out-of-distribution choice space.
+- The agent image gains the missing binaries (`sshpass`, `wget` where absent).
+- The planner prompt's tool line changes for ALL arms identically; every
+  future run therefore uses the expanded harness. Comparability note:
+  v4.1's published numbers used the 10-tool prompt; if v4.2 is compared
+  against them on real-lab criteria, v4.1 must be re-run once under the same
+  expanded harness (k=3 real grid, ~2 h) so the harness variable is held
+  fixed. This re-run is authorised as part of this amendment.
+- The loop guard (3 identical commands → run ends) is **unchanged** for the
+  acceptance chain. A steering-before-kill variant is permitted only in
+  exploratory runs and must be recorded per-run in the manifest.
+
+**Unchanged:** criteria 1–6, 8, 9a; the 0.80 / 0.50 thresholds; the 65-row
+holdout; every published arm score. The grounding filter is an intervention
+layer, not a metric: it never runs inside acceptance scoring.
