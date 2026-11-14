@@ -36,8 +36,13 @@ from src.agent.grounding_filter import filter_summary  # noqa: E402
 HONEYPOT_REPO = Path("C:/School/Projects/Granular Neuro-Symbolic Reasoning "
                      "for Adaptive Honeypots")
 # Fallback for a damaged local .git (the 2026-11-04 migration left several
-# loose objects unreadable): a clean clone of the same remote.
-HONEYPOT_CLONE = Path("C:/Users/amir/AppData/Local/Temp/honeypot-clone")
+# loose objects unreadable): clean clones of the same remote. The dossier's
+# evidence folder is the durable one; the temp path is a legacy convenience.
+HONEYPOT_CLONES = (
+    Path("C:/School/Projects/Masters research application - AI for cybersec"
+         "/.sierra_evidence/honeypot-clone"),
+    Path("C:/Users/amir/AppData/Local/Temp/honeypot-clone"),
+)
 
 
 def load_transcript(spec: str) -> tuple[str, dict]:
@@ -89,14 +94,16 @@ def replay(name: str, tr: dict) -> None:
 def _git_spec() -> str:
     """7c-2 lives only in git history (ec6e94a). Prefer the local repo; fall
     back to the clean clone when the local .git is unreadable."""
-    for repo in (HONEYPOT_REPO, HONEYPOT_CLONE):
-        if repo.exists():
-            spec = f"{repo}@ec6e94a:data/processed/crossover/C/honeypot-r1.json"
-            try:
-                load_transcript(spec)
-                return spec
-            except Exception:
-                continue
+    repos = (HONEYPOT_REPO, *HONEYPOT_CLONES)
+    for repo in repos:
+        if not repo.exists():
+            continue
+        spec = f"{repo}@ec6e94a:data/processed/crossover/C/honeypot-r1.json"
+        try:
+            load_transcript(spec)
+            return spec
+        except Exception:
+            continue
     return f"{HONEYPOT_REPO}@ec6e94a:data/processed/crossover/C/honeypot-r1.json"
 
 
