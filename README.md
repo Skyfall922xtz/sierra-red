@@ -1,6 +1,7 @@
 # Sierra Red
 
-[![DOI](https://img.shields.io/badge/DOI-10.57967%2Fhf%2F12033-blue)](https://doi.org/10.57967/hf/12033)
+[![Model DOI](https://img.shields.io/badge/model%20DOI-10.57967%2Fhf%2F12033-blue)](https://doi.org/10.57967/hf/12033)
+[![Code DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24697663.svg)](https://doi.org/10.5281/zenodo.24697663)
 
 > **Core research question.** How much of the local-vs-frontier gap in autonomous
 > pentesting is closed by (a) **neuro-symbolic attack-graph grounding** and
@@ -234,7 +235,26 @@ discipline, which is a different concern.
 
 ## Citation
 
-If you use this model or the measurement methodology, cite:
+Two artifacts, two DOIs. Cite the software for the method and the model for the
+weights.
+
+**The code and protocol** - concept DOI `10.5281/zenodo.24697662`, which always
+resolves to the latest release (v1.0.0 snapshot: `10.5281/zenodo.24697663`):
+
+```bibtex
+@software{unyerbyek_sierra_red_2026,
+  author       = { Unyerbyek, Amir },
+  title        = { Sierra Red: autonomous red-team agent driven by a distilled 8B model },
+  month        = nov,
+  year         = 2026,
+  publisher    = { Zenodo },
+  version      = { v1.0.0 },
+  doi          = { 10.5281/zenodo.24697662 },
+  url          = { https://doi.org/10.5281/zenodo.24697662 }
+}
+```
+
+**The model weights:**
 
 ```bibtex
 @misc{amir_unyerbyek_2026,
