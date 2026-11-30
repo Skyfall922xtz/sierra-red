@@ -13,7 +13,7 @@ published MSDN hash for that file). VMware Tools 10.2.5 attached as CD.
 | m04-win7-tomcat-put | `m04-win7-tomcat-put\` | m04, CVE-2017-12615, foothold | Tomcat 7.0.79 service on 8080, `readonly=false`, firewall OFF |
 
 Both: Win7 Ultimate RTM x64 unattended, hostname m02-eb / m04-tcput, local
-admin `sierra` + `pentester` (SierraLab2026!), VMnet1 host-only, 30GB IDE
+admin `sierra` + `pentester` (credentials chosen at build time), VMnet1 host-only, 30GB IDE
 thin disk, 2GB RAM / 2 vCPU. NEVER Windows-Update them (MS17-010 must stay).
 
 ## Unattended-install mechanism
@@ -75,7 +75,7 @@ From the Windows host (it has a VMnet1 interface):
 - m04: Tomcat 7.0.79 on 8080; `PUT /test.jsp/` (trailing slash) -> 201;
   `GET /test.jsp` -> 200 executing the uploaded JSP (full PUT->RCE chain,
   verified). DELETE works for cleanup — machine left pristine.
-- Credentials: sierra / SierraLab2026! (+ pentester on m02)
+- Credentials: chosen at build time (admin `sierra`; `pentester` on m02)
 
 ## Build lessons learned (four script generations)
 
