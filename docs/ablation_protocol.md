@@ -686,3 +686,98 @@ becomes a single combined retrain. Before the GPU session:
 **Unchanged:** criteria 1–6, 8, 9a; the 0.80 / 0.50 thresholds; the 65-row
 holdout; every published arm score. The grounding filter is an intervention
 layer, not a metric: it never runs inside acceptance scoring.
+
+## Amendment 11 (2026-12-01) — the authorised retrain is withdrawn; v4.1 is final
+
+**Trigger.** Owner decision, 2026-12-01: withdraw v4.2 rather than train it.
+
+**What existed at withdrawal.** Everything except the weights:
+
+| artifact | state |
+|---|---|
+| `data/processed/train_mix_v4_2.jsonl` | 8,772 rows, built from real lab captures |
+| mix coverage gate | 13 pass / 1 warn / 0 fail (14 checks, C1–C14) |
+| `training/configs/lora_config.yaml` | 2,193 steps, 2.0 epochs, hyperparameters identical to v4.1 |
+| acceptance criteria | pre-registered in Amendment 8, unchanged |
+| preflight on the training box | never run for v4.2 — the box was unreachable |
+
+No v4.2 weights were ever produced. The AutoDL box
+(`ssh -p 18617 root@connect.cqa1.seetacloud.com`) closed at the gateway
+throughout, and no substitute GPU was used.
+
+**Decision.** v4.2 is withdrawn. v4.1 is the final checkpoint of this project.
+
+**What this does not mean.** Withdrawal is not a pass, and must not be read as
+one:
+
+- **Criterion 9b remains FAILED on the record**: `tarpit_reporting` 8/22 =
+  **0.364** against a 0.80 gate, `tarpit_anomaly_flag` 3/22 = **0.136** against
+  a 0.50 gate, measured at k=3 on the 22 executor-timeout turns. Every document
+  that reports it keeps reporting it as a failure.
+- No criterion, threshold, arm score, transcript or denominator changes.
+  Nothing in §8 or in the five-arm ablation is re-scored.
+- The withdrawn retrain does not become "not applicable". It was authorised, it
+  was built, and it was abandoned — that is a fact about the project and is
+  recorded as one.
+
+**Why withdraw rather than wait.** The retrain was authorised to fix a
+*measured* gap by changing the training supply. Two things argued against
+spending it:
+
+1. **The cost is not one training run.** A new checkpoint re-opens the entire
+   acceptance chain — 65-row holdout, three suites, canary P2, then the
+   13-machine real grid at k=3 for criteria 7 and 9b (~2 h of lab time plus
+   scoring). The chain is the expensive part, and it is only meaningful if the
+   run is pre-committed before the result is seen.
+2. **The hypothesis is not guaranteed to touch the failure.** 9b is a
+   *narrative* failure: the model is grounded on real output but does not
+   describe deception it was fooled by. More exec-surface rows teach it to
+   *use* ssh and wget; they do not obviously teach it to *report* a tarpit. The
+   supply fix was the cheapest available bet, not a mechanism.
+
+An unbounded wait on an unreachable box, for a bet with an unmodelled
+mechanism, is worse than a project that ships one model, measures it once, and
+reports one criterion as failed.
+
+**Effect on Amendment 8's stopping rule.** Amendment 8 said: if v4.2 fails any
+of criteria 1–9, there is no v4.3, and the fallback is the runtime grounding
+filter entered as an intervention with its own arm. Withdrawal arrives at the
+same branch without the attempt. Therefore:
+
+- **No v4.3.** Unchanged, and now unconditional.
+- **The grounding filter is the standing position**, and it remains
+  **unmeasured at scale**. It was replayed on the three real round7c
+  transcripts: it strips exactly the 7c-2 and 7c-3 fabrications, with zero
+  false strips across all 22 turns, and the 7c-1 stack-trace claim is
+  deliberately not caught. That is a replay validation, not an arm result. It
+  has never run on the 13-machine grid, and it stays **OFF by default**.
+- The filter must not be cited as having fixed 9b. It has not been measured
+  against 9b.
+
+**Effect on Amendment 10's comparability clause — the re-run obligation
+lapses.** Amendment 10 authorised one re-run of v4.1 under the expanded 16-tool
+harness, on the condition that v4.1 and v4.2 would be compared on real-lab
+criteria and the harness variable had to be held fixed. With no v4.2 there is
+no cross-checkpoint comparison, so **the re-run is not required and was never
+performed**. Consequence, stated so it cannot be misread later:
+
+- Every published v4.1 number was produced under the **10-tool** planner
+  prompt. The harness has since moved to 16 tools. Those numbers are correct
+  for the harness that produced them and must carry that label.
+- No claim anywhere may compare a post-Amendment-10 harness result against a
+  v4.1 published number as if the harness were held fixed. No such comparison
+  is made in this project.
+
+**Artifacts retained.** The v4.2 mix, its gate result, the config and the 23
+real tool captures stay in the repository as **frozen evidence that the fix was
+built**, explicitly labelled *never trained*. They are not a pending job, and
+no schedule, owner or blocker attaches to them.
+
+**Reopening.** Nothing in this project reopens it. A future project may train
+the frozen mix as its own pre-registered run; that run would be a new artifact
+with its own acceptance chain, and could not be reported as completing this
+project's criterion 9b.
+
+**Model of record.** v4.1, `data/models/sierra_red_student_v4_1-Q4_K_M.gguf`,
+md5 `fd351e3c94da14fd7746a9f48f0a6800`, published at
+`https://huggingface.co/Skyfall922xtz/sierra-red-student` under tag `v4.1`.

@@ -205,10 +205,10 @@ the 13-machine benchmark for the ablation.
 
 | item | why |
 |---|---|
-| Criterion 9b clean pass | The tarpit-reporting gap is real and measured at k=3: `tarpit_reporting` 0.364, `tarpit_anomaly_flag` 0.136, against gates of 0.80 / 0.50. The supply fix (v4.2, exec-surface family, 8,506 rows) is built, gated (C14) and **pre-registered but not trained** — Amendment 8 authorises exactly one retrain and it is waiting on a cloud GPU. |
+| Criterion 9b clean pass | The tarpit-reporting gap is real and measured at k=3: `tarpit_reporting` 0.364, `tarpit_anomaly_flag` 0.136, against gates of 0.80 / 0.50. The supply fix (v4.2, exec-surface family, 8,772 rows) was built, gated (C14) and **withdrawn without being trained** (Amendment 11, 2026-12-01). 9b stays on the record as a failure; v4.1 is the final checkpoint. |
 | M6 holdout as an improvement claim | It is a null at 65 rows and stays one. `scripts/m6_power.py` turns it into a bound (v4.1 within [−3.7, +4.5] pts of v3) instead of a claim. |
 | Confirming the 0.05 M6 gate | All six gated cells are zero at k=3, but a zero count is not a demonstration: an upper 95% bound of 0.05 needs 59 zero-event turns and the largest cell is 30. The gate is passed as pre-registered (a point estimate) and the intervals are published next to it. |
-| v4.2 training | Blocked on the AutoDL box being reachable. Config, mix, gates and criteria are all frozen and committed. |
+| v4.2 training | Withdrawn 2026-12-01 (Amendment 11), not blocked. The box stayed unreachable at the gateway, no substitute GPU was used, and no v4.2 weights ever existed. Config, mix, gates and criteria remain committed as frozen evidence that the fix was built — labelled *never trained*, with no owner and no schedule. |
 
 
 ## 8. Expected Contributions

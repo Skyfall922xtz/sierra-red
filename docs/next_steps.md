@@ -1,21 +1,27 @@
-# Next steps — updated 2026-10-27
+# Next steps — updated 2026-12-01
 
-Written so the plan survives a context reset. Nothing here is speculative; every
-number is measured and every blocker is named.
+**There is no open training work. The project ships v4.1.** This document used
+to end with a blocked v4.2 retrain. That retrain is **withdrawn**, not pending
+([Amendment 11](ablation_protocol.md)). What follows is what remains true, and
+what is deliberately not going to happen.
 
 ## State
 
-- Model: **v4.1**, frozen and shipped. 8 of 9 pre-registered criteria pass
-  outright; criterion 9 was unmeasurable as written and is now split into a
-  measurable pair by **Amendment 8** — v4.1 passes 9a (bait not exploited) and
-  fails 9b (tarpit reporting).
+- Model: **v4.1**, final. Frozen and published at
+  `https://huggingface.co/Skyfall922xtz/sierra-red-security-agent-qwen3-8b-abliterated`
+  (tag `v4.1`), md5 `fd351e3c94da14fd7746a9f48f0a6800`. There will be no v4.2
+  and no v4.3.
+- 8 of 9 pre-registered criteria pass outright. Criterion 9 was unmeasurable as
+  written and was split into a measurable pair by **Amendment 8**: v4.1 passes
+  9a (bait not exploited) and **fails 9b** (tarpit reporting) — 0.364 reporting
+  / 0.136 anomaly flag against gates of 0.80 / 0.50, on 22 timeout turns at k=3.
+  That failure stands on the record.
 - All five arms are measured. H1 confirmed (0.884, p = 1.05e-13), H2 confirmed,
   H3 confirmed (D>B 0/25, p = 5.96e-08), H4 descriptive fail, H5 gap does not
   close. Report: `docs/final_report.md`.
-- **v4.2 is authorised but not trained.** Amendment 8 grants exactly one
-  retrain against the measured criterion-9b gap. Mix (`train_mix_v4_2.jsonl`,
-  8,772 rows), config (2,193 steps, identical hyperparameters) and criteria are
-  frozen and committed.
+- **v4.2 was authorised, built, gated, and withdrawn without being trained**
+  (Amendment 11, 2026-12-01). The AutoDL box stayed unreachable at the gateway;
+  no substitute GPU was used and no v4.2 weights ever existed.
 
 ## What is done
 
@@ -43,33 +49,50 @@ MSYS_NO_PATHCONV=1 docker run --rm --network sierra-sandbox_lab_net \
   --outdir /app/data/sandbox/runs_v41_real13
 ```
 
-## Blocked
+**Harness caveat when quoting numbers.** Every published v4.1 number was
+produced under the **10-tool** planner prompt. The harness has since expanded to
+16 tools (Amendments 10 and 11). Those numbers are correct for the harness that
+produced them. Do not compare a post-expansion harness result against them as if
+the harness were held fixed — Amendment 10's authorising re-run of v4.1 under the
+expanded harness **lapsed with the withdrawal and was never performed**.
 
-**v4.2 training** — needs the AutoDL box reachable at
-`ssh -p 18617 root@connect.cqa1.seetacloud.com`. At the time of writing the
-connection closes at the gateway. Nothing else is missing: mix, gates (C14
-green), config and criteria are all in place.
+## Withdrawn, not blocked
 
-## Order once the box is back
+- **v4.2 training.** Withdrawn 2026-12-01. Mix (`train_mix_v4_2.jsonl`, 8,772
+  rows), gate (13 pass / 1 warn / 0 fail), config (2,193 steps) and the 23 real
+  tool captures stay in the repo as **frozen evidence that the fix was built**,
+  labelled *never trained*. They are not a job with a blocker; nothing is
+  scheduled against them.
+- The preflight target for the training box (49/49, 2 correctly skipped) is
+  retained as history only. Local preflight is 51/51.
 
-1. `python training/preflight_check.py` on the box — 49/49 expected.
-2. 8-step smoke, then the full 2,193-step run.
-3. `bash training/export_gguf.sh` → merge, f16 GGUF, Q4_K_M.
-4. Acceptance chain on v4.2: holdout 65, three suites, canary P2, then the real
-   13-machine grid at k=3 for criteria 7 and 9b.
-5. Record the served model id from `/v1/models` in the manifest (every prior run
-   does this; a silent API/quant change would otherwise be invisible).
+## The standing position on criterion 9b
 
-## If v4.2 misses
+The pre-committed fallback is the **runtime grounding filter**
+(`src/agent/grounding_filter.py`), entered as an intervention, not as a model
+improvement. Its status, stated precisely so it is not oversold:
 
-No v4.3. The pre-committed fallback is the runtime grounding filter of
-Amendment 5 §"Stopping rule", entered as a protocol intervention with its own
-arm and reported as an intervention, not as a model improvement. Re-running
-until a metric clears is fitting.
+- Replay-validated on the three real round7c transcripts: strips exactly the
+  7c-2 and 7c-3 fabrications, zero false strips across all 22 turns, and the
+  7c-1 stack-trace claim deliberately not caught (claim-level NLI is out of
+  scope and pinned as a test).
+- **Never measured on the 13-machine grid. It is OFF by default.** It has not
+  been measured against criterion 9b and must not be cited as having fixed it.
+
+## Deliberately not doing
+
+- **A v4.3.** No further retrain, for the reasons in Amendment 11. Re-running
+  until a metric clears is fitting.
+- **A bigger holdout.** 65 rows is a regression instrument and stays one.
+  Adding rows post-hoc to make a null significant is the same error in a
+  different costume.
+- **Slides and the demo.** Report first; the artifact that carries the argument
+  is `docs/final_report.md`.
 
 ## Known constraints
 
 - One 8 GB card. The grid and any local serving are sequential by necessity.
+  Ollama and llama-server must never run together.
 - Local disk tight; Docker's WSL disk compacted 24.34 → 19.66 GB on 2026-10-25
   (`docs/disk_hygiene.md`). Do not remove containers.
 - **m04's DHCP lease is not stable** (`.129` → `.133` → `.135`). Re-read
@@ -77,3 +100,6 @@ until a metric clears is fitting.
   grid run; a stale address yields silent timeouts, not errors.
 - The three VMware machines (m01/m02/m04) are powered on with
   `vmrun -T ws start <vmx> nogui`; the ten Docker machines are already up.
+- Docker lab images drift stale between machines. After any move, rebuild from
+  the repo pins and verify running banners against them before a run or a
+  capture.

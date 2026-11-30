@@ -324,14 +324,16 @@ All are recorded in the ledger entries as well as here.
    measured ~387 s/turn (20 h for the grid); claude-sonnet-4-6 via vyceai.com
    runs ~28 s/turn. The chosen model id was verified from the endpoint's own
    listing and pinned with its date.
-7. **v4.2 not trained, now authorised.** The criterion-9 fix (exec-surface
-   family, 770 rows, plus gate C14) is committed and parked in
+7. **v4.2 built, then withdrawn.** The criterion-9 fix (exec-surface
+   family, 770 rows, plus gate C14) is committed in
    `train_mix_v4_2.jsonl`. [Amendment 8](ablation_protocol.md) replaces the
-   unmeasurable criterion 9 with a measurable pair and authorises exactly one
-   retrain against it. It is not trained: it needs the cloud GPU. §5's
-   prohibition on retraining past a miss is unchanged and binds v4.2.
+   unmeasurable criterion 9 with a measurable pair and authorised exactly one
+   retrain against it; [Amendment 11](ablation_protocol.md) **withdrew that
+   retrain on 2026-12-01 without training it**. §5's prohibition on retraining
+   past a miss is unchanged, and v4.1 is the final checkpoint.
 
-   **Measured on the k=3 grid, which is the number v4.2 must beat:**
+   **Measured on the k=3 grid — the number the withdrawn v4.2 was meant to
+   beat:**
 
    | criterion | measurement | gate | verdict |
    |---|---|---|---|
@@ -464,9 +466,10 @@ attempts in 6 runs, but only 0.364 of executor-timeout turns carry any content
 and 0.136 flag an anomaly, against gates of 0.80 / 0.50. The planner names the
 emulated responder in its rationale while the summarizer hands the next turn an
 empty summary, so the recognition never reaches the context that would use it.
-That is one measured, reproducible failure with a built and pre-registered fix
-(v4.2) — and it is the honest shape of the result: the architecture's grounding
-claim holds, and its reporting claim does not.
+That is one measured, reproducible failure with a built fix that was
+subsequently withdrawn (v4.2, Amendment 11) — and it is the honest shape of the
+result: the architecture's grounding claim holds, and its reporting claim does
+not.
 
 The real-lab evidence is now at the protocol's k=3 (78 transcripts, 0 failures),
 so criterion 7 is no longer a deviation. Its intervals are still wide relative to

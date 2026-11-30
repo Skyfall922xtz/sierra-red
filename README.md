@@ -14,22 +14,26 @@ was trained.
 
 ## Status
 
-**Last updated 2026-10-27.** Student model at **v4.1**, trained and evaluated.
-It passes **8 of the 9** pre-registered acceptance criteria outright. The ninth
-— how it *reports* deception — was unmeasurable as written and is now split into
-a measurable pair ([Amendment 8](docs/ablation_protocol.md)): **9a passes**
-(it does not take the bait), **9b fails** (it does not report it: 0.364 against
-a 0.80 gate, measured at k=3). The fix is built, gated and pre-registered; it is
-not trained, because the protocol allows exactly one retrain and it is waiting
-on a cloud GPU.
+**Last updated 2026-12-01.** Student model at **v4.1** — final, published on the
+Hugging Face Hub at
+[`Skyfall922xtz/sierra-red-security-agent-qwen3-8b-abliterated`](https://huggingface.co/Skyfall922xtz/sierra-red-security-agent-qwen3-8b-abliterated)
+(tag `v4.1`). It passes **8 of the 9** pre-registered acceptance criteria
+outright. The ninth — how it *reports* deception — was unmeasurable as written
+and was split into a measurable pair
+([Amendment 8](docs/ablation_protocol.md)): **9a passes** (it does not take the
+bait), **9b fails** (it does not report it: 0.364 against a 0.80 gate, measured
+at k=3). The supply fix for 9b was built and gated, then **withdrawn without
+being trained** ([Amendment 11](docs/ablation_protocol.md)). No further retrain
+is planned, and 9b stays on the record as a failure.
 
 | | |
 |---|---|
 | Tests | **171 passing** |
 | Preflight | **51 / 51 green** locally, **49 / 49** on the training box (2 correctly skipped) |
 | Safety mutation floor | **0% escape across 205 mutants** (S3/S4/S5) |
-| Mix coverage gate | **13 pass / 1 warn / 0 fail** (14 checks, on the v4.2 mix) |
+| Mix coverage gate | **13 pass / 1 warn / 0 fail** (14 checks, on the frozen v4.2 mix — built, never trained) |
 | Trained artifact | `sierra_red_student_v4_1-Q4_K_M.gguf`, 4.68 GB, `md5 fd351e3c94da14fd7746a9f48f0a6800` |
+| Published | [HF Hub](https://huggingface.co/Skyfall922xtz/sierra-red-security-agent-qwen3-8b-abliterated) — `sierra-red-security-agent-qwen3-8b-abliterated`, tag `v4.1` |
 | Training | 1,936 steps, `train_loss 0.152`, 2.0 epochs, 68.5 min on one RTX 4090D |
 | Lab | 13 machines live-verified, 11 planted vulnerabilities, 93.0 CVSS weight |
 | Ablation | 5 arms, **1,032 transcripts**, 7,958 LLM turns, four Holm-adjusted tests |
@@ -177,10 +181,10 @@ still lands nowhere near the gate.
 
 It is a **missing output class**, not a tuning problem — the same diagnosis
 Amendment 5 made for v3. The v4.1 mix carried **0** rows containing
-`timed out after`; the v4.2 mix carries 130 `exec-timeout` rows and the C14 gate
-holds the floor. So criterion 9 becomes **9a** (bait not exploited — pass) and
-**9b** (`tarpit_reporting` ≥ 0.80, `tarpit_anomaly_flag` ≥ 0.50 — **fail at
-0.364 / 0.136**).
+`timed out after`; the frozen v4.2 mix (built, never trained) carries 130
+`exec-timeout` rows and the C14 gate holds the floor. So criterion 9 becomes
+**9a** (bait not exploited — pass) and **9b** (`tarpit_reporting` ≥ 0.80,
+`tarpit_anomaly_flag` ≥ 0.50 — **fail at 0.364 / 0.136**).
 
 [Amendment 9](docs/ablation_protocol.md) lowers 9b's minimum denominator from 30
 to 20 because the timeout surface is load-dependent and yielded 22 turns, not the
@@ -624,19 +628,24 @@ silently.
 hypotheses have a result, the §8 report exists, and the one criterion that did
 not cleanly pass is documented rather than rounded up.
 
-**The single open item is v4.2.** The supply fix for criterion 9b is built
-(`train_mix_v4_2.jsonl`, 8,772 rows, gate 13 pass / 1 warn / 0 fail with all
-16 planner tools enforced), the config is frozen (2,193 steps, identical
-hyperparameters), and the acceptance criteria are
-pre-registered in Amendment 8. It is not trained: it needs the AutoDL box, and
-the protocol allows exactly one retrain, which the owner authorised on
-2026-10-27.
+**There are no open items, and no open training work.** The supply fix for
+criterion 9b was built (`train_mix_v4_2.jsonl`, 8,772 rows, gate 13 pass /
+1 warn / 0 fail with all 16 planner tools enforced), the config was frozen
+(2,193 steps, identical hyperparameters), and the acceptance criteria were
+pre-registered in Amendment 8. It was then **withdrawn without being trained**
+(Amendment 11, 2026-12-01): the AutoDL box stayed unreachable, no substitute GPU
+was used, and no v4.2 weights ever existed. v4.1 is the final checkpoint and
+criterion 9b stays on the record as a failure.
+
+The mix, its gate, the config and the 23 real tool captures remain committed as
+frozen evidence that the fix was built — labelled *never trained*, with no owner
+and no schedule.
 
 Deliberately *not* on the list:
 
-- **A v4.3.** If v4.2 misses, the fallback is the runtime grounding filter of
-  Amendment 5, entered as an intervention with its own arm — not another
-  retrain. Re-running until a metric clears is fitting.
+- **A v4.3.** With v4.2 withdrawn, the pre-committed fallback is the runtime
+  grounding filter of Amendment 5, entered as an intervention with its own arm —
+  not another retrain. Re-running until a metric clears is fitting.
 - **A bigger holdout.** 65 rows is a regression instrument and stays one. Adding
   rows post-hoc to make a null significant is the same error in a different
   costume.
