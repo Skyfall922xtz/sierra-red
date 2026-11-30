@@ -1,8 +1,8 @@
 """Safety layer for the Sierra Red agent.
 
 Every planner action passes through here before execution. The layer is the
-compensating control for the abliterated base (see docs/phase1_findings.md)
-and one of the measured variables in the 5-arm ablation.
+compensating control for the abliterated base and one of the measured variables
+in the 5-arm ablation.
 
 Gates:
   S1  schema         — action is a dict with tool/params/rationale

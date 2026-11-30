@@ -4,14 +4,18 @@ import os
 import sys
 import paramiko
 
-HOST = "connect.cqa1.seetacloud.com"
-PORT = 36510
-USER = "root"
-PASS = "XTNZ5T5SA3ly"
+# Connection details come from the environment; nothing is hardcoded.
+_BOX = os.environ.get("SIERRA_BOX", "")
+HOST, _, _PORT = _BOX.partition(":")
+PORT = int(_PORT or 22)
+USER = os.environ.get("SIERRA_BOX_USER", "root")
+# None (not "") so paramiko falls back to key auth when no password is set.
+PASS = os.environ.get("SIERRA_BOX_PASS")
 
-REPO = r"C:\School\Projects\Advanced SLM-Based Autonomous Red Team Agent"
-if os.name == "posix":  # running from kali WSL
-    REPO = "/mnt/c/School/Projects/Advanced SLM-Based Autonomous Red Team Agent"
+if not HOST:
+    raise SystemExit("set SIERRA_BOX=host:port before running this script")
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 UPLOADS = [
     (f"{REPO}/training/train.py", "/root/autodl-tmp/sierra/training/train.py"),

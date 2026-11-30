@@ -5,10 +5,14 @@ import sys
 import time
 import paramiko
 
-HOST = "connect.cqa1.seetacloud.com"
-PORT = 36510
-USER = "root"
-KEY = os.path.expanduser(r"C:\Users\asus\.ssh\id_ed25519")
+_BOX = os.environ.get("SIERRA_BOX", "")
+HOST, _, _PORT = _BOX.partition(":")
+PORT = int(_PORT or 22)
+USER = os.environ.get("SIERRA_BOX_USER", "root")
+KEY = os.environ.get("SIERRA_BOX_KEY", os.path.expanduser("~/.ssh/id_ed25519"))
+
+if not HOST:
+    raise SystemExit("set SIERRA_BOX=host:port before running this script")
 PYENV = "source /root/miniconda3/etc/profile.d/conda.sh && conda activate base && "
 REMOTE_DIR = "/root/autodl-tmp/sierra"
 

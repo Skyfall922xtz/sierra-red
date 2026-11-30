@@ -701,9 +701,9 @@ layer, not a metric: it never runs inside acceptance scoring.
 | acceptance criteria | pre-registered in Amendment 8, unchanged |
 | preflight on the training box | never run for v4.2 — the box was unreachable |
 
-No v4.2 weights were ever produced. The AutoDL box
-(`ssh -p 18617 root@connect.cqa1.seetacloud.com`) closed at the gateway
-throughout, and no substitute GPU was used.
+No v4.2 weights were ever produced. The rented training box stayed
+unreachable — the SSH gateway closed on every attempt — and no substitute
+GPU was used.
 
 **Decision.** v4.2 is withdrawn. v4.1 is the final checkpoint of this project.
 

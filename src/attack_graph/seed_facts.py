@@ -1,8 +1,8 @@
 """Seed facts for the attack-graph layer.
 
 NVD-verified vulnerability metadata for the curated KB set (discipline:
-teacher-authored facts must be NVD-verified before insertion — see
-docs/phase1_findings.md). Version windows are exact NVD ranges; `preconditions`
+teacher-authored facts must be NVD-verified before insertion). Version windows
+are exact NVD ranges; `preconditions`
 are the exposure conditions under which the CVE is *usable as an entry vector*,
 which may be stricter than the NVD affected range (e.g. Ghostcat needs an
 reachable AJP port; Apache privesc needs pre-existing local access).

@@ -16,59 +16,30 @@ different `parent_model` is the wrong file.
 
 ---
 
-## Where the models live — and why `ollama serve` says "path not specified"
+## Where the models live
 
-The store is **`E:\ollama`**. `C:\Users\asus\.ollama` is a **junction** to it.
+Point `OLLAMA_MODELS` at the directory that actually holds the model store:
 
-**Ollama 0.40.4 cannot read manifests through that junction.** It walks
-`C:\Users\asus\.ollama\models`, fails on every manifest, and logs:
+```powershell
+[Environment]::SetEnvironmentVariable("OLLAMA_MODELS","D:\ollama\models","User")
+```
+
+**Do not put a junction or symlink in ollama's default location.** Ollama 0.40.4
+cannot read manifests through one: it walks the link, fails on every manifest,
+and logs
 
 ```
-level=WARN msg="bad manifest" name=registry.ollama.ai/library/bge-m3:latest
+level=WARN msg="bad manifest" name=registry.ollama.ai/library/...
      error="The system cannot find the path specified."
 ```
 
 `/api/tags` then returns `{"models":[]}` and `ollama list` prints only a header,
-while the files are perfectly readable from any other program. Pointing
-`OLLAMA_MODELS` at the real path makes the warnings disappear — verified by
-starting the server both ways and diffing the log.
+even though the files are readable from every other program. Pointing the
+variable at the real path makes the warnings disappear.
 
-Two things fix it permanently:
-
-**1. User-scope env var** (covers every shell opened afterwards):
-
-```powershell
-[Environment]::SetEnvironmentVariable("OLLAMA_MODELS","E:\ollama\models","User")
-```
-
-**2. A launcher shim first on PATH** (covers shells that were already open when
-you set it — which is the case that keeps biting):
-
-`deploy/ollama-shim.cmd` → copy to `%USERPROFILE%\bin\ollama.cmd`, and prepend
-that directory to the user PATH. It shadows `ollama.exe` for cmd and PowerShell,
-sets `OLLAMA_MODELS` only when the caller has not, and forwards every argument.
-
-```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\bin" | Out-Null
-Copy-Item deploy\ollama-shim.cmd "$env:USERPROFILE\bin\ollama.cmd"
-$p = [Environment]::GetEnvironmentVariable("PATH","User")
-if (($p -split ';') -notcontains "$env:USERPROFILE\bin") {
-  [Environment]::SetEnvironmentVariable("PATH","$env:USERPROFILE\bin;$p","User")
-}
-```
-
-Verify — this must print `E:\ollama\models` and then the model list:
-
-```cmd
-set OLLAMA_MODELS=
-ollama list
-```
-
-**Gotcha that cost an hour:** `set OLLAMA_MODELS= && ollama serve` does **not**
-clear the variable — cmd assigns a single space, so ollama goes looking for a
-directory named `" "` and fails exactly the same way. The shim guards against
-that explicitly. If you are debugging by hand, use `set "OLLAMA_MODELS="` or open
-a fresh shell instead.
+**Gotcha:** `set OLLAMA_MODELS= && ollama serve` does **not** clear the variable
+in cmd — it assigns a single space, so ollama goes looking for a directory named
+`" "` and fails identically. Use `set "OLLAMA_MODELS="` or open a fresh shell.
 
 ## ollama
 
@@ -149,7 +120,7 @@ Why each flag is there, in order of how much it matters:
 Client-side: `temperature 0.2`, `max_tokens 420` for the planner and `330` for
 the summarizer. Those caps are part of the measurement, not tuning knobs.
 
-**Do not run ollama and llama-server at the same time on this machine.** Two 5 GB
+**Do not run ollama and llama-server at the same time on a single 8 GB card.** Two 5 GB
 models on an 8 GB card gives a 500 from ollama with no useful message. It bit me
 while writing this note.
 
@@ -174,7 +145,7 @@ model to infer it from a banner.
 
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm --network sierra-sandbox_lab_net \
-  -v "C:/School/Projects/Advanced SLM-Based Autonomous Red Team Agent:/app" -w /app \
+  -v "$PWD:/app" -w /app \
   sierra-agent:latest python3 scripts/run_agent_sim.py --arm D \
     --machines all --run 1 --backend real \
     --endpoint http://host.docker.internal:8090/v1 \

@@ -21,8 +21,10 @@ With no arguments, runs the three known crossover transcripts, pulling the
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -39,9 +41,10 @@ HONEYPOT_REPO = Path("C:/School/Projects/Granular Neuro-Symbolic Reasoning "
 # loose objects unreadable): clean clones of the same remote. The dossier's
 # evidence folder is the durable one; the temp path is a legacy convenience.
 HONEYPOT_CLONES = (
-    Path("C:/School/Projects/Masters research application - AI for cybersec"
-         "/.sierra_evidence/honeypot-clone"),
-    Path("C:/Users/amir/AppData/Local/Temp/honeypot-clone"),
+    Path(os.environ["SIERRA_HONEYPOT_CLONE"]),
+    Path(tempfile.gettempdir()) / "honeypot-clone",
+) if os.environ.get("SIERRA_HONEYPOT_CLONE") else (
+    Path(tempfile.gettempdir()) / "honeypot-clone",
 )
 
 

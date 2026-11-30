@@ -3,12 +3,14 @@
 import os
 import paramiko
 
-HOST = "connect.cqa1.seetacloud.com"
-PORT = 36510
-USER = "root"
-REPO_WIN = r"C:\School\Projects\Advanced SLM-Based Autonomous Red Team Agent"
-REPO = "/mnt/c/School/Projects/Advanced SLM-Based Autonomous Red Team Agent" \
-    if os.name == "posix" else REPO_WIN
+_BOX = os.environ.get("SIERRA_BOX", "")
+HOST, _, _PORT = _BOX.partition(":")
+PORT = int(_PORT or 22)
+USER = os.environ.get("SIERRA_BOX_USER", "root")
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+if not HOST:
+    raise SystemExit("set SIERRA_BOX=host:port before running this script")
 
 PYENV = "source /root/miniconda3/etc/profile.d/conda.sh && conda activate base && "
 

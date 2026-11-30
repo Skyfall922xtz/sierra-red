@@ -32,8 +32,7 @@ Transports:
 msf_console note: sessions are ephemeral per call in v1. Each call writes a
 resource script and runs `msfconsole -q -r`. Chains that need a *persistent*
 session (interactive privesc) are not supported yet; m07's local_access is
-modelled with `docker exec -u www-data` exactly as the simulator does, and
-that is documented in docs/real_vm_deploy_plan.md.
+modelled with `docker exec -u www-data` exactly as the simulator does.
 """
 
 from __future__ import annotations
